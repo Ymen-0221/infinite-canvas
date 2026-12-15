@@ -9,9 +9,10 @@ import (
 )
 
 type adminChannelActionRequest struct {
-	Index   *int               `json:"index"`
-	Channel model.ModelChannel `json:"channel"`
-	Model   string             `json:"model"`
+	Index        *int               `json:"index"`
+	Channel      model.ModelChannel `json:"channel"`
+	Model        string             `json:"model"`
+	ConfirmImage bool               `json:"confirmImage"`
 }
 
 func Settings(w http.ResponseWriter, r *http.Request) {
@@ -56,8 +57,11 @@ func AdminChannelModels(w http.ResponseWriter, r *http.Request) {
 
 func AdminTestChannelModel(w http.ResponseWriter, r *http.Request) {
 	var request adminChannelActionRequest
-	_ = json.NewDecoder(r.Body).Decode(&request)
-	result, err := service.AdminTestChannelModel(request.Index, request.Channel, request.Model)
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		Fail(w, "渠道测试参数不正确")
+		return
+	}
+	result, err := service.AdminTestChannelModel(r.Context(), request.Index, request.Channel, request.Model, request.ConfirmImage)
 	if err != nil {
 		FailError(w, err)
 		return

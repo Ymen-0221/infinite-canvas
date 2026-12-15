@@ -381,8 +381,8 @@ export async function fetchChannelModels(token: string, payload: AdminChannelAct
     return apiPost<string[]>("/api/admin/settings/channel-models", payload, token);
 }
 
-export async function testChannelModel(token: string, payload: AdminChannelActionRequest) {
-    return apiPost<string>("/api/admin/settings/channel-test", payload, token);
+export async function testChannelModel(token: string, payload: AdminChannelActionRequest & { confirmImage: boolean }) {
+    return apiPost<string | { image: string }>("/api/admin/settings/channel-test", payload, token);
 }
 
 export type StorageCapacityResult = {

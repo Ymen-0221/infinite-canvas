@@ -79,7 +79,7 @@ func AdminChannelModels(index *int, channel model.ModelChannel) ([]string, error
 	return fetchAdminChannelModels(resolved)
 }
 
-func AdminTestChannelModel(index *int, channel model.ModelChannel, modelName string) (string, error) {
+func AdminTestChannelModel(ctx context.Context, index *int, channel model.ModelChannel, modelName string, confirmImage bool) (any, error) {
 	resolved, err := resolveAdminChannel(index, channel)
 	if err != nil {
 		return "", err
@@ -88,12 +88,19 @@ func AdminTestChannelModel(index *int, channel model.ModelChannel, modelName str
 	if err != nil {
 		return "", err
 	}
+	image := adminImageTest(resolved, modelName)
+	if image && !confirmImage {
+		return nil, safeMessageError{message: "生图测试可能产生费用，请刷新后台并确认后再测试"}
+	}
+	if image && translation == nil {
+		return testImageGeneration(ctx, resolved, modelName)
+	}
 	if translation != nil {
 		kind := resolved.ModelCapabilities[modelName]
 		if kind == "" {
 			kind = "image"
 		}
-		result, err := translation.Send(context.Background(), kind, false, "")
+		result, err := translation.Send(ctx, kind, false, "")
 		if err != nil {
 			return "", err
 		}

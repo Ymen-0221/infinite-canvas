@@ -36,3 +36,8 @@ description: 业务接口统一响应结构与前端处理约定
 - `_parameterTranslation` 是系统内部负载。后端按账号或公共渠道读取保存的原文，转译后只向供应商发送配置里的方法、地址、请求头、查询参数和请求体。
 - 图片 JSON 结果归一为 `{ data: [{ url }] }`；音频 URL 归一为 `{ provider: "parameter-translation", audio_url }`。配置直接返回文件时沿用二进制响应及 MIME。失败仍用现有 `Fail` 业务结构。
 - 视频沿用现有任务响应，增加 `parameter_translation: true` 标记；私有查询快照和公共渠道脚本不随响应返回。创建、查询、完成和失败均进入现有任务管理，失败不重发默认请求。
+
+## 后台模型测试
+
+- `POST /api/admin/settings/channel-test` 测试 OpenAI 兼容图片模型时需要 `confirmImage: true`，每次请求一张图片。未确认时返回业务错误，不发送生图请求。
+- 同步生图成功后 `data.image` 为图片地址或图片数据 URI。聊天和原有专用协议继续返回字符串。前端仅在测试窗口展示预览。

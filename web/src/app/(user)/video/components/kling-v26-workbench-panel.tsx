@@ -3,6 +3,7 @@ import { App, Button, Input, Switch, Tag } from "antd";
 import { useEffect, useRef, type ReactNode } from "react";
 
 import { ModelPicker } from "@/components/model-picker";
+import { usePromptOptimizer } from "@/hooks/use-prompt-optimizer";
 import { boolConfig } from "@/lib/seedance-video";
 import type { AiConfig, VideoElementItem, VideoElementReference, VideoMultiPromptItem } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
@@ -75,7 +76,7 @@ export function KlingV26WorkbenchPanel({
     references,
     config,
     model,
-    canGenerate,
+    canGenerate: readyToGenerate,
     running,
     pendingCount,
     taskCount,
@@ -136,6 +137,8 @@ export function KlingV26WorkbenchPanel({
     onMoveElementReference: (elementIndex: number, index: number, offset: number) => void;
     onGenerate: () => void;
 }) {
+    const optimizer = usePromptOptimizer(prompt, onPromptChange, "video");
+    const canGenerate = readyToGenerate && !optimizer.optimizing;
     const { message } = App.useApp();
     const mode = isKlingV3 && config.videoMode === "4k" ? "4k" : config.videoMode === "pro" ? "pro" : "std";
     const seconds = isKlingV3 ? String(config.videoSeconds ?? "") : config.videoSeconds === "10" ? "10" : "5";
@@ -259,7 +262,8 @@ export function KlingV26WorkbenchPanel({
                             <Button size="small" icon={<BookOpen className="size-3.5" />} onClick={() => onOpenPromptLibrary("prompt")}>{TEXT.promptLibrary}</Button>
                             <Button size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => onOpenAssetPicker()}>{TEXT.assets}</Button>
                         </div>
-                        <Input.TextArea value={prompt} onChange={(event) => onPromptChange(event.target.value)} rows={6} placeholder={TEXT.promptPlaceholder} />
+                        <Input.TextArea value={prompt} onCompositionStart={optimizer.cancel} onChange={(event) => onPromptChange(event.target.value)} rows={6} placeholder={TEXT.promptPlaceholder} />
+                        {optimizer.actions}
                     </div>
                 </KlingSection>
                 {!isKIEKlingV3 ? <KlingSection title={TEXT.negativePrompt}>

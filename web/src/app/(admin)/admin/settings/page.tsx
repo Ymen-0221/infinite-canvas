@@ -2,11 +2,11 @@
 
 import { CheckCircleOutlined, DeleteOutlined, FormatPainterOutlined, LoadingOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import { json } from "@codemirror/lang-json";
-import { App, Button, Col, Flex, Form, Input, InputNumber, Modal, Popconfirm, Row, Segmented, Select, Space, Switch, Table, Tag, Typography } from "antd";
+import { App, Button, Col, Flex, Form, Image, Input, InputNumber, Modal, Popconfirm, Row, Segmented, Select, Space, Switch, Table, Tag, Typography } from "antd";
 import { Code2, Database, ExternalLink, FileText, Plus, RefreshCw, ScrollText, ShieldCheck, SlidersHorizontal, Sparkles, Trash2 } from "lucide-react";
 import { nanoid } from "nanoid";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { EditorView } from "@uiw/react-codemirror";
 
 import { ChannelModelSelectorModal } from "@/components/channel-model-selector-modal";
@@ -20,7 +20,7 @@ import { fetchAdminSettings, fetchChannelModels, measureAdminStorageProvider, sa
 import { clearStorageConfigCache as clearMediaStorageConfigCache } from "@/services/file-storage";
 import { clearStorageConfigCache as clearImageStorageConfigCache } from "@/services/image-storage";
 import { useUserStore } from "@/stores/use-user-store";
-import { filterChannelModelsByCapability, useConfigStore, type ModelCapabilities } from "@/stores/use-config-store";
+import { filterChannelModelsByCapability, modelMatchesCapability, useConfigStore, type ModelCapabilities } from "@/stores/use-config-store";
 
 const CodeMirror = dynamic(() => import("@uiw/react-codemirror"), { ssr: false });
 const WorkflowChannelPane = dynamic(() => import("@/components/workflow/workflow-channel-pane").then((module) => module.WorkflowChannelPane), { ssr: false });
@@ -67,7 +67,7 @@ type SettingsSectionKey = "channels" | "models" | "prompts" | "auth" | "storage"
 
 export default function AdminSettingsPage() {
     const token = useUserStore((state) => state.token);
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const [form] = Form.useForm<AdminSettings>();
     const [activeSection, setActiveSection] = useState<SettingsSectionKey>("channels");
     const [jsonTab, setJsonTab] = useState<SettingsTabKey>("public");
@@ -80,8 +80,10 @@ export default function AdminSettingsPage() {
     const [testChannelIndex, setTestChannelIndex] = useState<number | null>(null);
     const [testKeyword, setTestKeyword] = useState("");
     const [selectedTestModels, setSelectedTestModels] = useState<string[]>([]);
-    const [testingModels, setTestingModels] = useState<string[]>([]);
-    const [testResults, setTestResults] = useState<Record<string, { status: "success" | "error"; duration?: string; message: string }>>({});
+    const [testingModel, setTestingModel] = useState<string | null>(null);
+    const testRun = useRef(0);
+    useEffect(() => () => { testRun.current++; }, []);
+    const [testResults, setTestResults] = useState<Record<string, { status: "success" | "error"; duration?: string; message: string; image?: string }>>({});
     const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [hasLoaded, setHasLoaded] = useState(false);
@@ -360,7 +362,8 @@ export default function AdminSettingsPage() {
         setTestChannelIndex(index);
         setTestKeyword("");
         setSelectedTestModels([]);
-        setTestingModels([]);
+        testRun.current++;
+        setTestingModel(null);
         setTestResults({});
     };
 
@@ -368,33 +371,58 @@ export default function AdminSettingsPage() {
         setTestChannelIndex(null);
         setTestKeyword("");
         setSelectedTestModels([]);
-        setTestingModels([]);
+        testRun.current++;
+        setTestingModel(null);
         setTestResults({});
     };
 
-    const testModelOnline = async (model: string) => {
-        if (testChannelIndex === null || !token) return;
-        const channel = normalizeChannel(channels[testChannelIndex]);
-        const matched = findMatchedSavedChannel(channel);
-        setTestingModels((current) => [...current, model]);
-        try {
-            const startedAt = performance.now();
-            const result = await testChannelModel(token, { index: matched?.index, channel, model });
-            setTestResults((current) => ({ ...current, [model]: { status: "success", duration: `${((performance.now() - startedAt) / 1000).toFixed(2)}s`, message: result } }));
-        } catch (error) {
-            setTestResults((current) => ({ ...current, [model]: { status: "error", message: error instanceof Error ? error.message : "测试失败" } }));
-        } finally {
-            setTestingModels((current) => current.filter((item) => item !== model));
-        }
-    };
-
-    const batchTestModels = async () => {
-        for (const model of selectedTestModels) {
-            await testModelOnline(model);
-        }
-    };
-
     const testChannel = testChannelIndex === null ? null : normalizeChannel(channels[testChannelIndex]);
+    const isImageTest = (name: string) => Boolean(testChannel && (testChannel.protocol === "openai" || testChannel.protocol === "88api")
+        && modelMatchesCapability(name, "image", testChannel.protocol, testChannel.modelCapabilities));
+
+    const runModelTests = async (models: string[]) => {
+        if (!testChannel || !token || testingModel || !models.length) return;
+        const run = ++testRun.current;
+        const images = models.filter(isImageTest);
+        if (images.length) {
+            const confirmed = await modal.confirm({
+                title: images.length === 1 ? "确认生成测试图片？" : `确认测试 ${images.length} 个图片模型？`,
+                content: (
+                    <Flex vertical gap={8}>
+                        <Typography.Text>每个图片模型请求生成 1 张图，共 {images.length} 张。上游可能按次收费，测试图仅在此处预览。</Typography.Text>
+                        <Typography.Text type="secondary" className="max-h-28 overflow-y-auto break-all">{images.join("、")}</Typography.Text>
+                    </Flex>
+                ),
+                okText: `确认生成 ${images.length} 张`,
+                cancelText: "取消",
+                autoFocusButton: "cancel",
+            });
+            if (!confirmed || testRun.current !== run) return;
+        }
+        const matched = findMatchedSavedChannel(testChannel);
+        setTestResults((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !models.includes(key))));
+        for (const model of models) {
+            if (testRun.current !== run) return;
+            setTestingModel(model);
+            const confirmImage = images.includes(model);
+            const channel = confirmImage
+                ? { ...testChannel, modelCapabilities: { ...testChannel.modelCapabilities, [model]: "image" as const } }
+                : testChannel;
+            try {
+                const startedAt = performance.now();
+                const result = await testChannelModel(token, { index: matched?.index, channel, model, confirmImage });
+                if (testRun.current !== run) return;
+                const duration = `${((performance.now() - startedAt) / 1000).toFixed(2)}s`;
+                const preview = typeof result === "string" ? { message: result } : { message: "", image: result.image };
+                setTestResults((current) => ({ ...current, [model]: { status: "success", duration, ...preview } }));
+            } catch (error) {
+                if (testRun.current !== run) return;
+                setTestResults((current) => ({ ...current, [model]: { status: "error", message: error instanceof Error ? error.message : "测试失败" } }));
+            }
+        }
+        setTestingModel(null);
+    };
+
     const testModels = (testChannel?.models || []).filter((model) => `${model} ${modelLabel(model, testChannel)}`.toLowerCase().includes(testKeyword.trim().toLowerCase()));
 
     async function measureStorageProviderAt(index: number) {
@@ -1156,8 +1184,8 @@ export default function AdminSettingsPage() {
                 onCancel={closeTestDialog}
                 footer={
                     <Space>
-                        <Button onClick={closeTestDialog}>取消</Button>
-                        <Button type="primary" disabled={!selectedTestModels.length || testingModels.length > 0} onClick={() => void batchTestModels()}>
+                        <Button onClick={closeTestDialog}>{testingModel ? "停止后续测试并关闭" : "关闭"}</Button>
+                        <Button type="primary" disabled={!selectedTestModels.length || !!testingModel} onClick={() => void runModelTests(selectedTestModels)}>
                             批量测试 {selectedTestModels.length} 个模型
                         </Button>
                     </Space>
@@ -1165,7 +1193,7 @@ export default function AdminSettingsPage() {
                 destroyOnHidden
             >
                 <Flex vertical gap={12}>
-                    <Typography.Text type="secondary">测试会向选中模型发送最小测试请求，用于确认渠道是否有响应。</Typography.Text>
+                    <Typography.Text type="secondary">{testingModel ? "正在测试。关闭窗口将停止后续请求，已发送的请求仍可能计费。" : testModels.some(isImageTest) ? "图片模型会在确认后请求生图，每个模型 1 张，可能产生费用。点击缩略图可放大预览。" : "测试会向选中模型发送最小测试请求，用于确认渠道是否有响应。"}</Typography.Text>
                     <Input.Search placeholder="搜索模型..." allowClear value={testKeyword} onChange={(event) => setTestKeyword(event.target.value)} />
                     <Table
                         rowKey="model"
@@ -1183,13 +1211,26 @@ export default function AdminSettingsPage() {
                                 dataIndex: "model",
                                 width: 260,
                                 render: (value) => {
-                                    if (testingModels.includes(value)) return <Tag icon={<LoadingOutlined className="animate-spin" />}>测试中</Tag>;
+                                    if (testingModel === value) return <Tag icon={<LoadingOutlined className="animate-spin" />}>测试中</Tag>;
                                     const result = testResults[value];
                                     if (!result) return <Tag>未开始</Tag>;
                                     return result.status === "success" ? (
                                         <Space size={6} wrap>
                                             <Tag color="success">成功</Tag>
                                             <Typography.Text type="secondary">请求时长: {result.duration}</Typography.Text>
+                                            {result.image && (
+                                                <Image
+                                                    width={64}
+                                                    height={64}
+                                                    className="rounded-lg object-contain"
+                                                    src={result.image}
+                                                    alt={`${value} 测试图`}
+                                                    referrerPolicy="no-referrer"
+                                                    onError={() => setTestResults((current) => current[value]?.image === result.image
+                                                        ? { ...current, [value]: { status: "error", message: "已收到图片，但预览加载失败。请先检查上游用量。" } }
+                                                        : current)}
+                                                />
+                                            )}
                                             {result.message && result.message !== "ok" ? <Typography.Text type="secondary">{result.message}</Typography.Text> : null}
                                         </Space>
                                     ) : (
@@ -1202,8 +1243,8 @@ export default function AdminSettingsPage() {
                                 key: "actions",
                                 width: 120,
                                 render: (_, item) => (
-                                    <Button size="small" loading={testingModels.includes(item.model)} onClick={() => void testModelOnline(item.model)}>
-                                        测试
+                                    <Button size="small" disabled={!!testingModel} loading={testingModel === item.model} onClick={() => void runModelTests([item.model])}>
+                                        {isImageTest(item.model) ? "生图测试" : "测试"}
                                     </Button>
                                 ),
                             },

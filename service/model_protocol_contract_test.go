@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -102,7 +103,7 @@ func TestModelProtocolConfigTestsDoNotGenerate(t *testing.T) {
 	}
 	for _, test := range tests {
 		channel := model.ModelChannel{Protocol: test.protocol, BaseURL: test.baseURL, APIKey: "test-key"}
-		got, err := AdminTestChannelModel(nil, channel, test.model)
+		got, err := AdminTestChannelModel(context.Background(), nil, channel, test.model, false)
 		if err != nil || got != test.want {
 			t.Errorf("%s/%s: got %q, %v; want %q", test.protocol, test.model, got, err, test.want)
 		}
@@ -128,7 +129,7 @@ func TestModelProtocolGenerationTestPrecedence(t *testing.T) {
 				}
 				return protocolAdminResponse(test.response), nil
 			})
-			got, err := AdminTestChannelModel(nil, model.ModelChannel{Protocol: test.protocol, BaseURL: "https://upstream.invalid", APIKey: "test-key"}, test.model)
+			got, err := AdminTestChannelModel(context.Background(), nil, model.ModelChannel{Protocol: test.protocol, BaseURL: "https://upstream.invalid", APIKey: "test-key"}, test.model, false)
 			if calls != 1 {
 				t.Fatalf("got %q, %v, %d calls", got, err, calls)
 			}

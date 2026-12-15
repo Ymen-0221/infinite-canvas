@@ -16,6 +16,7 @@ type CanvasPromptChipInputProps = {
     onChange: (value: string) => void;
     onReferenceIdsChange?: (nodeIds: string[]) => void;
     onSubmit?: (value?: string, referenceIds?: string[]) => void;
+    onEscape?: () => void;
     onPasteImage?: (file: File) => void;
     pendingReferences?: CanvasResourceReference[];
     skills?: CanvasAgentSkillSelection[];
@@ -36,7 +37,7 @@ type PromptToken =
     | { type: "text"; value: string }
     | { type: "reference"; label: string };
 
-export function CanvasPromptChipInput({ value, references, onChange, onReferenceIdsChange, onSubmit, onPasteImage, pendingReferences, skills, onSkillRemove, readOnly, className, style, placeholder, placeholderClassName }: CanvasPromptChipInputProps) {
+export function CanvasPromptChipInput({ value, references, onChange, onReferenceIdsChange, onSubmit, onEscape, onPasteImage, pendingReferences, skills, onSkillRemove, readOnly, className, style, placeholder, placeholderClassName }: CanvasPromptChipInputProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const editorRef = useRef<HTMLDivElement>(null);
     const caretRangeRef = useRef<Range | null>(null);
@@ -264,6 +265,12 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
                             closeMention();
                             return;
                         }
+                    }
+
+                    if (event.key === "Escape" && onEscape) {
+                        event.preventDefault();
+                        onEscape();
+                        return;
                     }
 
                     const deletedChip = (event.key === "Backspace" || event.key === "Delete") ? deleteAdjacentChip(event.key) : null;

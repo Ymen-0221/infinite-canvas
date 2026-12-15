@@ -33,6 +33,7 @@ import { saveAs } from "file-saver";
 
 import { ImageSettingsPanel, imageFormatLabel, imageQualityLabel, imageSizeLabel, imageSizeOptions } from "@/components/image-settings-panel";
 import { ModelPicker } from "@/components/model-picker";
+import { usePromptOptimizer } from "@/hooks/use-prompt-optimizer";
 import { PromptSelectDialog } from "@/components/prompts/prompt-select-dialog";
 import { AssetPickerModal, type InsertAssetPayload } from "@/app/(user)/canvas/components/asset-picker-modal";
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "@/app/(user)/canvas/components/canvas-node-mask-edit-dialog";
@@ -1443,7 +1444,7 @@ function WorkbenchPanel({
     references,
     config,
     model,
-    canGenerate,
+    canGenerate: readyToGenerate,
     pendingCount,
     updateConfig,
     openConfigDialog,
@@ -1481,6 +1482,8 @@ function WorkbenchPanel({
     onGenerate: () => void;
     uploadingCount: number;
 }) {
+    const optimizer = usePromptOptimizer(prompt, onPromptChange, "image");
+    const canGenerate = readyToGenerate && !optimizer.optimizing;
     const [bottomSettingsCollapsed, setBottomSettingsCollapsed] = useState(true);
 
     if (layout === "bottom") {
@@ -1491,6 +1494,7 @@ function WorkbenchPanel({
                         <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
                             <Input.TextArea
                                 value={prompt}
+                                onCompositionStart={optimizer.cancel}
                                 onChange={(event) => onPromptChange(event.target.value)}
                                 placeholder="描述你想生成的图片，可输入 @ 来指定参考图..."
                                 autoSize={{ minRows: 2, maxRows: 4 }}
@@ -1500,6 +1504,7 @@ function WorkbenchPanel({
                                 }}
                             />
                             <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                                {optimizer.actions}
                                 <Button title="清空输入" icon={<Trash2 className="size-4" />} onClick={onClearPrompt} />
                                 <Button title="提示词库" icon={<BookOpen className="size-4" />} onClick={() => onOpenPromptLibrary("prompt")} />
                                 <Button title="我的素材" icon={<FolderPlus className="size-4" />} onClick={onOpenAssetPicker} />
@@ -1582,7 +1587,8 @@ function WorkbenchPanel({
                             <Button size="small" icon={<BookOpen className="size-3.5" />} onClick={() => onOpenPromptLibrary("prompt")}>提示词库</Button>
                             <Button size="small" icon={<FolderPlus className="size-3.5" />} onClick={onOpenAssetPicker}>我的素材</Button>
                         </div>
-                        <Input.TextArea value={prompt} onChange={(event) => onPromptChange(event.target.value)} rows={6} placeholder="描述画面主体、风格、构图、光线和用途" />
+                        <Input.TextArea value={prompt} onCompositionStart={optimizer.cancel} onChange={(event) => onPromptChange(event.target.value)} rows={6} placeholder="描述画面主体、风格、构图、光线和用途" />
+                        {optimizer.actions}
                     </div>
                 </section>
 
