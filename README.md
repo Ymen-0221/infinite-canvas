@@ -205,6 +205,7 @@ https://infinite-canvas-cpco.onrender.com?apiKey={key}&baseUrl={address}
 ## 文档
 
 - [功能介绍](docs/overview/features.md)
+- [定制版更新指南](docs/overview/fork-updates.md)
 - [部署说明](docs/overview/docker.md)
 - [画布节点操作手册](docs/canvas/canvas-node-manual.md)
 - [画布快捷键](docs/canvas/canvas-shortcuts.md)
