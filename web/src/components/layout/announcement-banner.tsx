@@ -2,21 +2,24 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Carousel, type GetRef } from "antd";
+import { useQuery } from "@tanstack/react-query";
 import { Megaphone, X } from "lucide-react";
 
-const ANNOUNCEMENTS = [
-    <><Megaphone />TokenDance X 百亿 Token 补贴，一键登录即可接入，SD 2 Mini 低至 0.09元/秒 <a href="https://tokendance.space/" target="_blank" rel="noopener" className="underline!">查看详情</a></>,
-    <><Megaphone />无限画布现已支持 RunningHub X ComfyUI 工作流</>,
-    <><Megaphone />微信交流群现已开放 <a href="https://qr.tdeh.uk/ai" target="_blank" rel="noopener" className="underline!">扫码加入</a></>,
-    <><Megaphone />选生图、视频 API 前，先用 <a href="https://mozhenzhen.com/go/infinite-canvas" target="_blank" rel="noopener" className="underline!">模真真</a> 免费查真假、比价格</>,
-];
+import { fetchAnnouncements, type Announcement } from "@/services/api/announcements";
+
 const DISMISSED_KEY = "infinite-canvas:announcement-dismissed";
 
 export function AnnouncementBanner() {
     const [visible, setVisible] = useState(false);
-    const [slide, setSlide] = useState({ index: 0, direction: "right" });
-    const [paused, setPaused] = useState(false);
-    const carouselRef = useRef<GetRef<typeof Carousel>>(null);
+    const { data: items, isFetchedAfterMount } = useQuery({
+        queryKey: ["announcements"],
+        queryFn: fetchAnnouncements,
+        enabled: visible,
+        staleTime: 0,
+        gcTime: 0,
+        refetchOnWindowFocus: true,
+        refetchInterval: (query) => query.state.data?.length ? 30_000 : false,
+    });
 
     useEffect(() => {
         try {
@@ -26,7 +29,39 @@ export function AnnouncementBanner() {
         }
     }, []);
 
-    if (!visible || !ANNOUNCEMENTS.length) return null;
+    if (!visible || !isFetchedAfterMount || !items?.length) return null;
+
+    const dismiss = () => {
+        setVisible(false);
+        try {
+            localStorage.setItem(DISMISSED_KEY, "1");
+        } catch {}
+    };
+
+    return <AnnouncementCarousel key={items.length} items={items} onDismiss={dismiss} />;
+}
+
+export function AnnouncementText({ item, preview = false }: { item: Announcement; preview?: boolean }) {
+    const label = item.linkText || "查看详情";
+    return (
+        <>
+            <Megaphone />{item.text}
+            {item.linkUrl && (
+                <>
+                    {" "}{preview ? <span className="underline">{label}</span> : (
+                        <a href={item.linkUrl} target="_blank" rel="noopener" className="underline!">{label}</a>
+                    )}
+                    {item.suffix && <> {item.suffix}</>}
+                </>
+            )}
+        </>
+    );
+}
+
+function AnnouncementCarousel({ items, onDismiss }: { items: Announcement[]; onDismiss: () => void }) {
+    const [slide, setSlide] = useState({ index: 0, direction: "right" });
+    const [paused, setPaused] = useState(false);
+    const carouselRef = useRef<GetRef<typeof Carousel>>(null);
 
     return (
         <section
@@ -39,7 +74,7 @@ export function AnnouncementBanner() {
         >
             <Carousel
                 ref={carouselRef}
-                autoplay={ANNOUNCEMENTS.length > 1 && !paused}
+                autoplay={items.length > 1 && !paused}
                 autoplaySpeed={5000}
                 effect="fade"
                 speed={0}
@@ -48,17 +83,17 @@ export function AnnouncementBanner() {
                 dots={false}
                 rootClassName="isolate"
             >
-                {ANNOUNCEMENTS.map((content, index) => (
+                {items.map((item, index) => (
                     <div key={index}>
                         <div className={`flex min-h-12 items-center justify-center gap-2 px-12 py-2 text-center text-sm duration-300 in-[.slick-active]:animate-in in-[.slick-active]:fade-in sm:text-base ${slide.direction === "left" ? "in-[.slick-active]:slide-in-from-left-2" : "in-[.slick-active]:slide-in-from-right-2"}`}>
-                            <span className="min-w-0 break-words font-medium leading-[1.6] [&_a]:whitespace-nowrap [&_svg]:mr-2 [&_svg]:inline-block [&_svg]:size-[18px] [&_svg]:align-middle [&_svg]:-translate-y-[2.5px]">{content}</span>
+                            <span className="min-w-0 break-words font-medium leading-[1.6] [&_svg]:mr-2 [&_svg]:inline-block [&_svg]:size-[18px] [&_svg]:align-middle [&_svg]:-translate-y-[2.5px]"><AnnouncementText item={item} /></span>
                         </div>
                     </div>
                 ))}
             </Carousel>
-            {ANNOUNCEMENTS.length > 1 && (
+            {items.length > 1 && (
                 <div aria-label="选择公告" className="group/indicators absolute bottom-px left-1/2 flex max-w-40 -translate-x-1/2">
-                    {ANNOUNCEMENTS.map((_, index) => (
+                    {items.map((_, index) => (
                         <button
                             key={index}
                             type="button"
@@ -80,12 +115,7 @@ export function AnnouncementBanner() {
                 type="button"
                 aria-label="关闭公告"
                 className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded-md p-1.5 hover:bg-foreground/10 sm:right-4"
-                onClick={() => {
-                    setVisible(false);
-                    try {
-                        localStorage.setItem(DISMISSED_KEY, "1");
-                    } catch {}
-                }}
+                onClick={onDismiss}
             >
                 <X className="size-4" />
             </button>

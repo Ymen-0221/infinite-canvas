@@ -10,10 +10,24 @@ const (
 	SettingKeyAgentSkillsInitialized SettingKey = "agent-skills-initialized"
 	SettingKeyPromptSources          SettingKey = "prompt-sources"
 	SettingKeyHomeBanners            SettingKey = "home-banners"
+	SettingKeyAnnouncements          SettingKey = "announcements"
 
 	StorageProviderTypeS3     = "s3"
 	StorageProviderTypeWebDAV = "webdav"
 )
+
+type Announcement struct {
+	Enabled  bool   `json:"enabled"`
+	Text     string `json:"text"`
+	LinkText string `json:"linkText"`
+	LinkURL  string `json:"linkUrl"`
+	Suffix   string `json:"suffix"`
+}
+
+type Announcements struct {
+	Enabled bool           `json:"enabled"`
+	Items   []Announcement `json:"items"`
+}
 
 type HomeBanner struct {
 	ImageURL string `json:"imageUrl"`

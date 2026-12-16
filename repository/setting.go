@@ -79,3 +79,36 @@ func SaveHomeBanners(cfg model.HomeBanners, now string) error {
 		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
 	}).Create(&item).Error
 }
+
+// GetAnnouncements reads the independently stored top announcement configuration.
+func GetAnnouncements() (*model.Announcements, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	var rows []model.Setting
+	if err := db.Where(map[string]any{"key": model.SettingKeyAnnouncements}).Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	var cfg model.Announcements
+	if err := json.Unmarshal(rows[0].Value, &cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+func SaveAnnouncements(cfg model.Announcements, now string) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	value, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	item := model.Setting{Key: model.SettingKeyAnnouncements, Value: value, CreatedAt: now, UpdatedAt: now}
+	return db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
+	}).Create(&item).Error
+}
