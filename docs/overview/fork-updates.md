@@ -32,7 +32,7 @@ description: 同步上游版本时识别并保留所有尚未被上游包含的�
 | 定制改动 | 主要位置 | 回归检查 |
 | --- | --- | --- |
 | 后台图片模型测试 | `handler/settings.go`、`service/admin_image_test_request.go`、后台设置页 | 用仅支持生图的渠道验证单次和批量测试。确认前不发送生图请求；确认后走图片生成接口；成功可预览，失败有提示，停止后不再发起后续请求。 |
-| 提示词一键优化与撤销 | `web/src/hooks/use-prompt-optimizer.tsx`、提示词优化 API 及画布、图片、视频输入组件 | 在相关输入框优化后可以撤销并恢复原文。取消、失败或继续编辑时，迟到的结果不能覆盖当前输入。 |
+| 提示词一键优化与撤销 | `web/src/hooks/use-prompt-optimizer.tsx`、`web/src/app/(user)/prompt-optimizer/page.tsx`、提示词优化 API 及画布、图片、视频输入组件 | 独立工具及相关输入框可按类型优化和撤销原文。取消、失败或继续编辑时，迟到的结果不能覆盖当前输入。 |
 
 对后续登记的每一项，按表中对应检查验证；对改动范围有影响的上游行为也要一并回归。后台可先运行 `go test ./service -run '^(TestAdminImage|TestModelProtocol)'`。优先使用模拟上游验证，真实生图和文本优化可能计费。记录验证结果和未验证项，更多场景见[待测试](../progress/pending-test.md)。
 
