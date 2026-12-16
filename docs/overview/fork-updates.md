@@ -31,6 +31,7 @@ description: 同步上游版本时识别并保留所有尚未被上游包含的�
 
 | 定制改动 | 主要位置 | 回归检查 |
 | --- | --- | --- |
+| 首页轮播图管理 | `service/home_banners.go`、`handler/home_banners.go`、`admin/home-banners`、首页与轮播组件 | 先在隔离环境验证本地上传、外链、点击动作、排序和显隐。访客只能读取启用的条目。空列表不恢复默认，单图不重复。部署前备份数据库与 `data/home-banners/`。 |
 | 后台图片模型测试 | `handler/settings.go`、`service/admin_image_test_request.go`、后台设置页 | 用仅支持生图的渠道验证单次和批量测试。确认前不发送生图请求；确认后走图片生成接口；成功可预览，失败有提示，停止后不再发起后续请求。 |
 | 提示词一键优化与撤销 | `web/src/hooks/use-prompt-optimizer.tsx`、`web/src/app/(user)/prompt-optimizer/page.tsx`、提示词优化 API 及画布、图片、视频输入组件 | 独立工具及相关输入框可按类型优化和撤销原文。取消、失败或继续编辑时，迟到的结果不能覆盖当前输入。 |
 

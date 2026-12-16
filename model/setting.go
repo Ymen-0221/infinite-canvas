@@ -9,10 +9,24 @@ const (
 	SettingKeyPrivate                SettingKey = "private"
 	SettingKeyAgentSkillsInitialized SettingKey = "agent-skills-initialized"
 	SettingKeyPromptSources          SettingKey = "prompt-sources"
+	SettingKeyHomeBanners            SettingKey = "home-banners"
 
 	StorageProviderTypeS3     = "s3"
 	StorageProviderTypeWebDAV = "webdav"
 )
+
+type HomeBanner struct {
+	ImageURL string `json:"imageUrl"`
+	Alt      string `json:"alt"`
+	LinkURL  string `json:"linkUrl"`
+	VideoURL string `json:"videoUrl"`
+	Enabled  bool   `json:"enabled"`
+}
+
+type HomeBanners struct {
+	Enabled bool         `json:"enabled"`
+	Items   []HomeBanner `json:"items"`
+}
 
 // ModelChannel 模型渠道配置。
 type ModelChannel struct {

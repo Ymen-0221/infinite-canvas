@@ -372,10 +372,12 @@ Bridge 持久化请求队列表。普通执行请求由服务端按设备分配�
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `key` | string | 主键：`public`、`private`、`agent-skills-initialized`、`prompt-sources` |
+| `key` | string | 主键：`public`、`private`、`agent-skills-initialized`、`prompt-sources`、`home-banners` |
 | `value` | json | 配置内容 |
 | `created_at` | string | 创建时间 |
 | `updated_at` | string | 更新时间 |
+
+`home-banners` 单独保存首页轮播总开关和按展示顺序排列的图片、描述、点击动作及单项开关。缺少此行时展示原有六张图，空列表表示不展示。上传的图片按内容摘要保存在 `data/home-banners/`，随数据目录一起备份。隐藏或移除轮播项不会删除图片文件，图片地址仍可公开访问。
 
 `public.value` 常放前端展示和可公开读取的配置，例如模型列表、登录开关等。  
 `private.value` 常放渠道密钥、登录密钥、后台内部开关等。

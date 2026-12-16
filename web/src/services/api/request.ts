@@ -43,6 +43,12 @@ export async function apiPost<T>(url: string, body?: unknown, token?: string) {
     });
 }
 
+export async function apiUpload<T>(url: string, file: File, token: string) {
+    const form = new FormData();
+    form.append("file", file);
+    return apiRequest<T>({ url, method: "POST", data: form, headers: { Authorization: "Bearer " + token } });
+}
+
 export async function apiDelete<T>(url: string, token?: string) {
     return apiRequest<T>({
         url,

@@ -46,3 +46,36 @@ func SaveSettings(settings model.Settings, now string) (model.Settings, error) {
 	}).Create(&items).Error
 	return settings, err
 }
+
+// 首页轮播独立保存，避免与渠道、存储等系统设置相互覆盖。
+func GetHomeBanners() (*model.HomeBanners, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	var rows []model.Setting
+	if err := db.Where(map[string]any{"key": model.SettingKeyHomeBanners}).Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	var cfg model.HomeBanners
+	if err := json.Unmarshal(rows[0].Value, &cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+func SaveHomeBanners(cfg model.HomeBanners, now string) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	value, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	item := model.Setting{Key: model.SettingKeyHomeBanners, Value: value, CreatedAt: now, UpdatedAt: now}
+	return db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
+	}).Create(&item).Error
+}

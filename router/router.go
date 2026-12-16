@@ -21,6 +21,10 @@ func New() *gin.Engine {
 	api.GET("/auth/linux-do/authorize", gin.WrapF(handler.LinuxDoAuthorize))
 	api.GET("/auth/linux-do/callback", gin.WrapF(handler.LinuxDoCallback))
 	api.GET("/auth/me", middleware.OptionalAuth, gin.WrapF(handler.CurrentUser))
+	api.GET("/home-banners", gin.WrapF(handler.HomeBanners))
+	api.GET("/home-banners/images/:name", func(c *gin.Context) {
+		handler.HomeBannerImage(c.Writer, c.Request, c.Param("name"))
+	})
 	api.GET("/settings", gin.WrapF(handler.Settings))
 	api.GET("/storage/config", gin.WrapF(handler.StorageConfig))
 	api.GET("/files/:id", func(c *gin.Context) {
@@ -155,6 +159,9 @@ func New() *gin.Engine {
 	})
 	admin.GET("/ai-logs", gin.WrapF(handler.AdminAICallLogs))
 	admin.DELETE("/ai-logs", gin.WrapF(handler.AdminDeleteAICallLogs))
+	admin.GET("/home-banners", gin.WrapF(handler.AdminHomeBanners))
+	admin.POST("/home-banners", gin.WrapF(handler.AdminSaveHomeBanners))
+	admin.POST("/home-banners/images", gin.WrapF(handler.AdminUploadHomeBannerImage))
 	admin.GET("/settings", gin.WrapF(handler.AdminSettings))
 	admin.POST("/settings", gin.WrapF(handler.AdminSaveSettings))
 	admin.POST("/settings/channel-models", gin.WrapF(handler.AdminChannelModels))

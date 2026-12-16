@@ -5,6 +5,8 @@ import { type ChangeEvent, type UIEvent, useCallback, useEffect, useMemo, useRef
 import { App, Button, Divider, Image, Masonry, Spin, Tag } from "antd";
 import { nanoid } from "nanoid";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import { fetchHomeBanners } from "@/services/api/home-banners";
 
 import { usePromptList } from "@/components/prompts/use-prompt-list";
 import { ALL_PROMPTS_OPTION, type Prompt } from "@/services/api/prompts";
@@ -15,7 +17,7 @@ import { AssetPickerModal } from "./canvas/components/asset-picker-modal";
 import { CanvasAssistantComposer } from "./canvas/components/canvas-assistant-composer";
 import { useCanvasStore } from "./canvas/stores/use-canvas-store";
 import { canvasResourceLabel } from "./canvas/utils/canvas-resource-references";
-import { HomeBannerCarousel, type HomeBanner } from "./home-banner-carousel";
+import { HomeBannerCarousel } from "./home-banner-carousel";
 import {
     MAX_CANVAS_AGENT_SKILLS,
     CanvasNodeType,
@@ -26,15 +28,6 @@ import {
     type PendingAgentAsset,
 } from "./canvas/types";
 
-
-const HOME_BANNERS: HomeBanner[] = [
-    { imageUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.7/img/infinite-canvas/88.webp", videoUrl: "", linkUrl: "https://88api.net/sign-up?aff=25ty", alt: "1" },
-    { imageUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.6/img/infinite-canvas/metaso.webp", videoUrl: "", linkUrl: "https://metaso.cn/minimax-h3/?s=tt", alt: "2" },
-    { imageUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.5/img/infinite-canvas/3ddirectortl.webp", videoUrl: "", linkUrl: "", alt: "3" },
-    { imageUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.4/img/infinite-canvas/agent.webp", videoUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.4/img/infinite-canvas/agent.webm", linkUrl: "", alt: "4" },
-    { imageUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.4/img/infinite-canvas/panorama.webp", videoUrl: "", linkUrl: "", alt: "5" },
-    { imageUrl: "https://gcore.jsdelivr.net/gh/tigerowo/cdn-tdeh@v0.4/img/infinite-canvas/3ddirector.webp", videoUrl: "", linkUrl: "", alt: "6" },
-];
 const MASONRY_COLUMNS = { xs: 1, sm: 2, lg: 3, xl: 4 };
 
 function toPendingAgentAsset(payload: InsertAssetPayload, label: string): PendingAgentAsset {
@@ -97,6 +90,7 @@ function HomePromptCard({ item, onOpen }: { item: Prompt; onOpen: () => void }) 
 export default function IndexPage() {
     const { message } = App.useApp();
     const router = useRouter();
+    const homeBanners = useQuery({ queryKey: ["home-banners"], queryFn: fetchHomeBanners, staleTime: 0, refetchOnWindowFocus: true });
     const effectiveConfig = useEffectiveConfig();
     const createProject = useCanvasStore((state) => state.createProject);
     const hydrated = useCanvasStore((state) => state.hydrated);
@@ -202,8 +196,8 @@ export default function IndexPage() {
         <main onScroll={loadMorePrompts} className="relative h-full overflow-x-hidden overflow-y-auto bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] text-stone-950 dark:bg-[radial-gradient(rgba(245,245,244,.18)_1px,transparent_1px)] dark:text-stone-100">
             <section className="relative mx-auto min-h-[calc(100vh-4rem)] max-w-7xl px-6">
                 <section className="relative flex min-h-[620px] flex-col items-center justify-center py-10 sm:py-14">
-                    <HomeBannerCarousel banners={HOME_BANNERS} />
-                    <div className="mt-12 w-full max-w-[820px]">
+                    {homeBanners.data?.length ? <HomeBannerCarousel banners={homeBanners.data} /> : null}
+                    <div className={homeBanners.data?.length ? "mt-12 w-full max-w-[820px]" : "w-full max-w-[820px]"}>
                         <CanvasAssistantComposer
                             prompt={prompt}
                             isRunning={false}

@@ -5,13 +5,7 @@ import { Button, Modal } from "antd";
 import { ChevronLeft, ChevronRight, Play } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-
-export type HomeBanner = {
-    imageUrl: string;
-    videoUrl?: string;
-    linkUrl?: string;
-    alt: string;
-};
+import type { HomeBanner } from "@/services/api/home-banners";
 
 const BANNER_WIDTH = "min(calc(100vw - 2rem), clamp(420px, 34vw, 520px))";
 const SIDE_BANNER_WIDTH = "min(calc(94vw - 1.88rem), clamp(394.8px, 31.96vw, 488.8px))";
@@ -25,13 +19,14 @@ const AnimatedBannerImage = memo(function AnimatedBannerImage({ src, alt }: { sr
 
 export const HomeBannerCarousel = memo(function HomeBannerCarousel({ banners }: { banners: HomeBanner[] }) {
     const [activePosition, setActivePosition] = useState(0);
-    const activeIndex =
-        ((activePosition % banners.length) + banners.length) % banners.length;
     const [activeVideoUrl, setActiveVideoUrl] = useState("");
     const carouselRef = useRef<HTMLDivElement>(null);
     const pointerStartRef = useRef<number | null>(null);
     const draggedRef = useRef(false);
-    const visibleBanners = [-1, 0, 1].map((offset) => {
+    if (!banners.length) return null;
+    const activeIndex = ((activePosition % banners.length) + banners.length) % banners.length;
+    const offsets = banners.length === 1 ? [0] : banners.length === 2 ? [0, 1] : [-1, 0, 1];
+    const visibleBanners = offsets.map((offset) => {
         const position = activePosition + offset;
         const index =
             ((position % banners.length) + banners.length) % banners.length;
@@ -74,6 +69,7 @@ export const HomeBannerCarousel = memo(function HomeBannerCarousel({ banners }: 
     };
 
     const handlePointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+        if (banners.length === 1) return;
         pointerStartRef.current = event.clientX;
         draggedRef.current = false;
         setCardTransitionDuration("0ms");
@@ -203,14 +199,14 @@ export const HomeBannerCarousel = memo(function HomeBannerCarousel({ banners }: 
                         </button>
                     );
                 })}
-                <Button type="text" shape="circle" className="!absolute !top-1/2 !z-10 !hidden !-translate-y-1/2 !bg-black/40 !text-white sm:!inline-flex" style={{ left: "calc(50% - min(742px, calc(50vw - 32px)))" }} icon={<ChevronLeft className="size-5" />} onClick={() => changeBanner(-1)} aria-label="上一张" />
-                <Button type="text" shape="circle" className="!absolute !top-1/2 !z-10 !hidden !-translate-y-1/2 !bg-black/40 !text-white sm:!inline-flex" style={{ right: "calc(50% - min(742px, calc(50vw - 32px)))" }} icon={<ChevronRight className="size-5" />} onClick={() => changeBanner(1)} aria-label="下一张" />
+                {banners.length > 1 && <Button type="text" shape="circle" className="!absolute !top-1/2 !z-10 !hidden !-translate-y-1/2 !bg-black/40 !text-white sm:!inline-flex" style={{ left: "calc(50% - min(742px, calc(50vw - 32px)))" }} icon={<ChevronLeft className="size-5" />} onClick={() => changeBanner(-1)} aria-label="上一张" />}
+                {banners.length > 1 && <Button type="text" shape="circle" className="!absolute !top-1/2 !z-10 !hidden !-translate-y-1/2 !bg-black/40 !text-white sm:!inline-flex" style={{ right: "calc(50% - min(742px, calc(50vw - 32px)))" }} icon={<ChevronRight className="size-5" />} onClick={() => changeBanner(1)} aria-label="下一张" />}
             </div>
-            <div className="mt-1 flex items-center justify-center gap-2" aria-label="Banner 切换">
-                {banners.map((banner, index) => (
-                    <button key={banner.imageUrl} type="button" className={cn("h-1.5 rounded-full transition-all", index === activeIndex ? "w-6 bg-stone-700 dark:bg-stone-200" : "w-2 bg-stone-300 dark:bg-stone-700")} onClick={() => selectBanner(index)} aria-label={"切换到第 " + (index + 1) + " 张"} />
+            {banners.length > 1 && <div className="mt-1 flex items-center justify-center gap-2" aria-label="轮播图切换">
+                {banners.map((_, index) => (
+                    <button key={index} type="button" className={cn("h-1.5 rounded-full transition-all", index === activeIndex ? "w-6 bg-stone-700 dark:bg-stone-200" : "w-2 bg-stone-300 dark:bg-stone-700")} onClick={() => selectBanner(index)} aria-label={"切换到第 " + (index + 1) + " 张"} />
                 ))}
-            </div>
+            </div>}
             <Modal open={Boolean(activeVideoUrl)} footer={null} centered width={960} destroyOnHidden onCancel={() => setActiveVideoUrl("")}>
                 {activeVideoUrl ? <video key={activeVideoUrl} src={activeVideoUrl} controls autoPlay playsInline className="max-h-[78vh] w-full bg-black object-contain" /> : null}
             </Modal>
