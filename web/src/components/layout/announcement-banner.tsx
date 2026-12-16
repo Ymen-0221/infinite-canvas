@@ -18,7 +18,7 @@ export function AnnouncementBanner() {
         staleTime: 0,
         gcTime: 0,
         refetchOnWindowFocus: true,
-        refetchInterval: (query) => query.state.data?.length ? 30_000 : false,
+        refetchInterval: 30_000,
     });
 
     useEffect(() => {
