@@ -34,6 +34,7 @@ description: 同步上游版本时识别并保留所有尚未被上游包含的�
 | 顶部广告管理 | `model/setting.go`、`service/announcements.go`、`admin/announcements`、顶部广告组件 | 隔离环境检查原有四条广告、文字和链接编辑、单条显隐、总开关、排序、恢复默认与空列表。关闭后访客接口为空，重新开启保留配置及访客关闭记忆。 |
 | 首页轮播图管理 | `service/home_banners.go`、`handler/home_banners.go`、`admin/home-banners`、首页与轮播组件 | 先在隔离环境验证本地上传、外链、点击动作、排序和显隐。访客只能读取启用的条目。空列表不恢复默认，单图不重复。部署前备份数据库与 `data/home-banners/`。 |
 | 后台图片模型测试 | `handler/settings.go`、`service/admin_image_test_request.go`、后台设置页 | 用仅支持生图的渠道验证单次和批量测试。确认前不发送生图请求；确认后走图片生成接口；成功可预览，失败有提示，停止后不再发起后续请求。 |
+| 局部遮罩编辑的提示词优化 | `canvas-node-mask-edit-dialog.tsx`、`web/src/services/api/prompt-optimizer.ts` | 生图工作台和画布共用弹窗。检查仅优化选区修改要求、撤销不影响遮罩、优化期间禁用「AI 修改」、关闭或换图后旧结果不回填。 |
 | 提示词一键优化与撤销 | `web/src/hooks/use-prompt-optimizer.tsx`、`web/src/app/(user)/prompt-optimizer/page.tsx`、提示词优化 API 及画布、图片、视频输入组件 | 独立工具及相关输入框可按类型优化和撤销原文。取消、失败或继续编辑时，迟到的结果不能覆盖当前输入。 |
 
 对后续登记的每一项，按表中对应检查验证；对改动范围有影响的上游行为也要一并回归。后台可先运行 `go test ./service -run '^(TestAdminImage|TestModelProtocol)'`。优先使用模拟上游验证，真实生图和文本优化可能计费。记录验证结果和未验证项，更多场景见[待测试](../progress/pending-test.md)。

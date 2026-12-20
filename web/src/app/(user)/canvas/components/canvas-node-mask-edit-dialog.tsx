@@ -5,6 +5,7 @@ import { Button, Input, Modal, Slider } from "antd";
 import { Brush, Eraser, RotateCcw, WandSparkles, X } from "lucide-react";
 
 import { ModelPicker } from "@/components/model-picker";
+import { usePromptOptimizer } from "@/hooks/use-prompt-optimizer";
 import { readImageMeta } from "@/lib/image-utils";
 import { downloadRemoteMedia } from "@/services/file-storage";
 import type { AiConfig } from "@/stores/use-config-store";
@@ -52,6 +53,7 @@ export function CanvasNodeMaskEditDialog({
     const [mode, setMode] = useState<DrawMode>("paint");
     const [error, setError] = useState("");
     const [submitting, setSubmitting] = useState(false);
+    const optimizer = usePromptOptimizer(prompt, setPrompt, "mask", open ? dataUrl : "", !open || submitting);
 
     useEffect(() => {
         if (!open) return;
@@ -182,7 +184,10 @@ export function CanvasNodeMaskEditDialog({
                     </div>
 
                     <div className="space-y-2">
-                        <div className="text-sm font-medium opacity-75">修改要求</div>
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="text-sm font-medium opacity-75">修改要求</span>
+                            {optimizer.actions}
+                        </div>
                         <Input.TextArea
                             rows={6}
                             value={prompt}
@@ -209,7 +214,7 @@ export function CanvasNodeMaskEditDialog({
                             <Button icon={<X className="size-4" />} onClick={onClose} disabled={submitting}>
                                 取消
                             </Button>
-                            <Button type="primary" icon={<WandSparkles className="size-4" />} onClick={submit} loading={submitting} disabled={submitting}>
+                            <Button type="primary" icon={<WandSparkles className="size-4" />} onClick={submit} loading={submitting} disabled={submitting || optimizer.optimizing}>
                                 AI 修改
                             </Button>
                         </div>
