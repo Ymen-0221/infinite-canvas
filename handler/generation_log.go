@@ -119,3 +119,16 @@ func DeleteUserImageGenerationLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	OK(w, map[string]bool{"deleted": true})
 }
+
+func UserHistoryImage(w http.ResponseWriter, r *http.Request, id string) {
+	data, mime, err := service.CurrentHistoryImage(r.Context(), id, r.URL.Query().Get("preview") == "1")
+	if err != nil || len(data) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("Vary", "Authorization")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Type", mime)
+	_, _ = w.Write(data)
+}

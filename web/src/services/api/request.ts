@@ -22,10 +22,11 @@ export function serializeApiParams(params?: ApiParams) {
     return queryParams;
 }
 
-export async function apiGet<T>(url: string, params?: ApiParams, token?: string) {
+export async function apiGet<T>(url: string, params?: ApiParams, token?: string, signal?: AbortSignal) {
     return apiRequest<T>({
         url,
         method: "GET",
+        signal,
         params: params || undefined,
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
@@ -57,7 +58,7 @@ export async function apiDelete<T>(url: string, token?: string) {
     });
 }
 
-async function apiRequest<T>(config: { url: string; method: "GET" | "POST" | "DELETE"; params?: ApiParams; data?: unknown; headers?: Record<string, string> }) {
+async function apiRequest<T>(config: { signal?: AbortSignal; url: string; method: "GET" | "POST" | "DELETE"; params?: ApiParams; data?: unknown; headers?: Record<string, string> }) {
     let response;
     try {
         response = await axios.request<ApiResponse<T>>({

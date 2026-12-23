@@ -26,9 +26,10 @@ import {
     Upload,
     WandSparkles,
 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { App, Button, Checkbox, Drawer, Empty, Image, Input, Modal, Segmented, Tag, Typography } from "antd";
-import localforage from "localforage";
+import { imageHistoryStore } from "@/services/image-history-store";
+import { HistoryImage } from "./history-image";
 import { saveAs } from "file-saver";
 
 import { ImageSettingsPanel, imageFormatLabel, imageQualityLabel, imageSizeLabel, imageSizeOptions } from "@/components/image-settings-panel";
@@ -53,8 +54,8 @@ import { formatBytes, formatDuration, getDataUrlByteSize, imageMime, readImageMe
 import { ImageRequestError, batchCanvasImageTaskStatus, createCanvasImageTask, deleteCanvasImageTask, listCanvasImageTasks, requestEdit, requestGeneration, type CanvasImageTask } from "@/services/api/image";
 import { comfyOutputStorageKey, getWorkflowTask, isRetryableWorkflowError, submitWorkflowTask } from "@/services/api/workflow-generation";
 import { parseWorkflowRef, type WorkflowRef } from "@/lib/workflow-channel";
-import { deleteImageGenerationLogs, fetchImageGenerationLogs, saveImageGenerationLogs } from "@/services/api/generation-logs";
-import { deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ensureImagePreview, getImagePreviewRevision, imageToDataUrl, previewUrlFor, readRemoteImageFile, resolveImageUrl, subscribeImagePreviews, uploadImage, uploadRemoteImageToServer } from "@/services/image-storage";
+import { deleteImageGenerationLogs, fetchImageGenerationLogs, isHistoryImage, saveImageGenerationLogs } from "@/services/api/generation-logs";
+import { deleteImagePreviews, deleteStoredImages, ensureImagePreview, getImagePreviewRevision, imageToDataUrl, previewUrlFor, readRemoteImageFile, resolveImageUrl, subscribeImagePreviews, uploadImage, uploadRemoteImageToServer } from "@/services/image-storage";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import type { ReferenceImage } from "@/types/image";
@@ -131,15 +132,23 @@ type WorkflowPollContext = { token: string; signal: AbortSignal };
 
 type UpdateAiConfig = <K extends keyof AiConfig>(key: K, value: AiConfig[K]) => void;
 type WorkbenchLayout = "side" | "bottom";
-const LOG_STORE_KEY = "infinite-canvas:image_generation_logs";
-const CATEGORY_STORE_KEY = "infinite-canvas:image_generation_categories";
+type HistoryState = "loading" | "ready" | "error";
 const WORKBENCH_LAYOUT_KEY = "infinite-canvas:image-workbench-layout";
 const RESULT_VIEW_MODE_KEY = "infinite-canvas:image-result-view-mode";
 const IMAGE_TASK_POLL_INTERVAL_MS = 10000;
 const WORKFLOW_BUTTON_POSITION_KEY = "infinite-canvas:workflow-button-position";
-const logStore = localforage.createInstance({ name: "infinite-canvas", storeName: "image_generation_logs" });
-const categoryStore = localforage.createInstance({ name: "infinite-canvas", storeName: "image_generation_categories" });
+type ImageHistoryStore = ReturnType<typeof imageHistoryStore>;
+
 export default function ImagePage() {
+    const userId = useUserStore((state) => state.user?.id || "");
+    return <ImageWorkbench key={userId} userId={userId} />;
+}
+
+function ImageWorkbench({ userId }: { userId: string }) {
+    const logStore = useMemo(() => imageHistoryStore(userId), [userId]);
+    const [historyState, setHistoryState] = useState<HistoryState>("loading");
+    const [retry, setRetry] = useState(0);
+    const revision = useRef(0);
     const { message, modal } = App.useApp();
     const fileInputRef = useRef<HTMLInputElement>(null);
     const config = useConfigStore((state) => state.config);
@@ -149,13 +158,17 @@ export default function ImagePage() {
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const addAsset = useAssetStore((state) => state.addAsset);
     const token = useUserStore((state) => state.token);
-    const userId = useUserStore((state) => state.user?.id || "");
     const isUserReady = useUserStore((state) => state.isReady);
     const [prompt, setPrompt] = useState("");
     const [references, setReferences] = useState<ReferenceImage[]>([]);
     const [uploadingCount, setUploadingCount] = useState(0);
     const [results, setResults] = useState<GenerationResult[]>([]);
-    const [logs, setLogs] = useState<GenerationLog[]>([]);
+    const [records, showRecords] = useState<GenerationLog[]>([]);
+    const logs = useResolvedHistory(records);
+    const setLogs = (items: GenerationLog[]) => {
+        revision.current++;
+        showRecords(items);
+    };
     const [syncingImageIds, setSyncingImageIds] = useState<string[]>([]);
     const [categories, setCategories] = useState<GenerationCategory[]>([]);
     const [resultViewMode, setResultViewModeState] = useState<ResultViewMode>("all");
@@ -202,7 +215,6 @@ export default function ImagePage() {
     };
 
     useEffect(() => {
-        void refreshCategories();
         try {
             const storedLayout = window.localStorage?.getItem(WORKBENCH_LAYOUT_KEY);
             if (storedLayout === "side" || storedLayout === "bottom") setWorkbenchLayoutState(storedLayout);
@@ -243,17 +255,54 @@ export default function ImagePage() {
     }, [token, userId]);
 
     useEffect(() => {
-        restorePendingLogResults(logs);
-    }, [logs]);
+        if (historyState !== "loading") restorePendingLogResults(logs);
+    }, [logs, historyState]);
 
     useEffect(() => {
-        if (!isUserReady) return;
-        if (token) {
-            void loadAccountImageHistory().then((items) => syncBackendImageTasks(items));
-            return;
-        }
-        void refreshLogs().then((items) => syncBackendImageTasks(items));
-    }, [isUserReady, token]);
+        if (!isUserReady || (token && !userId)) return;
+        const controller = new AbortController();
+        const version = revision.current;
+        const active = () => !controller.signal.aborted && useUserStore.getState().token === token;
+        const unchanged = () => active() && revision.current === version;
+        setHistoryState("loading");
+        const remote = token ? fetchImageGenerationLogs<GenerationLog>(token, controller.signal).catch(() => null) : null;
+        void (async () => {
+            const [local, storedCategories] = await Promise.all([readStoredLogs(logStore), readStoredCategories(logStore)]);
+            if (!active()) return;
+            if (unchanged()) {
+                showRecords(local);
+                setCategories(storedCategories);
+            }
+            if (!token) {
+                setHistoryState("ready");
+                return;
+            }
+            const response = await remote;
+            if (!active()) return;
+            let current = local;
+            if (response && unchanged()) {
+                const merged = mergeGenerationLogs(response, local);
+                const categoryIds = new Set(merged.flatMap((log) => log.categoryIds));
+                const legacy = categoryIds.size && !storedCategories.length
+                    ? (await readStoredCategories(imageHistoryStore(""))).filter((item) => categoryIds.has(item.id))
+                    : [];
+                if (!unchanged()) {
+                    if (active()) setHistoryState("ready");
+                    return;
+                }
+                const categorized = withWorkflowLogCategories(merged, storedCategories.length ? storedCategories : legacy);
+                current = categorized.logs;
+                showRecords(current);
+                setCategories(categorized.categories);
+                void updateStoredHistory(logStore, local, current, categorized.categories).catch(() => undefined);
+            }
+            setHistoryState(response ? "ready" : "error");
+            if (unchanged()) void syncBackendImageTasks(current, unchanged);
+        })().catch(() => {
+            if (active()) setHistoryState("error");
+        });
+        return () => controller.abort();
+    }, [isUserReady, token, userId, retry, logStore]);
 
     useEffect(() => {
         if (!pendingCount && !pendingLogCount) return;
@@ -263,11 +312,11 @@ export default function ImagePage() {
 
     useEffect(() => {
         const context = pollContextRef.current;
-        if (!pendingLogCount || !context) return;
+        if (!pendingLogCount || !context || historyState === "loading") return;
         pollPendingLogsOnce(logsRef.current, context);
         const timer = window.setInterval(() => pollPendingLogsOnce(logsRef.current, context), IMAGE_TASK_POLL_INTERVAL_MS);
         return () => window.clearInterval(timer);
-    }, [pendingLogCount, token, userId]);
+    }, [pendingLogCount, token, userId, historyState]);
 
     const setWorkbenchLayout = (layout: WorkbenchLayout) => {
         setWorkbenchLayoutState(layout);
@@ -429,7 +478,15 @@ export default function ImagePage() {
         await submitGenerationBatch(snapshot);
     };
 
-    const openMaskEdit = (log: GenerationLog, image: GeneratedImage) => {
+    const openMaskEdit = async (log: GenerationLog, image: GeneratedImage) => {
+        if (isHistoryImage(image.dataUrl)) {
+            try {
+                image = { ...image, dataUrl: await imageToDataUrl(image) };
+            } catch {
+                message.error("原图加载失败，请重试");
+                return;
+            }
+        }
         const nextModel = log.config.imageModel || log.model || model;
         setMaskEditTarget({
             image,
@@ -793,6 +850,7 @@ export default function ImagePage() {
     };
 
     const deleteSelectedLogs = () => {
+        revision.current++;
         const deletedLogs = logs.filter((log) => selectedLogIds.includes(log.id));
         const nextLogs = logs.filter((log) => !selectedLogIds.includes(log.id));
         const imageKeys = disposableLogStorageKeys(deletedLogs, nextLogs);
@@ -819,6 +877,7 @@ export default function ImagePage() {
             cancelText: "取消",
             okButtonProps: { danger: true },
             onOk: async () => {
+                revision.current++;
                 const nextLogs = logs.filter((item) => item.id !== log.id);
                 const imageKeys = disposableLogStorageKeys([log], nextLogs);
                 const previewKeys = log.images.map((image) => `image-result:${image.id}`);
@@ -862,7 +921,8 @@ export default function ImagePage() {
                 // Ignore previous errors so the chain doesn't break permanently
             }
             if (!active()) return;
-            const storedLogs = await readStoredLogs();
+            revision.current++;
+            const storedLogs = await readStoredLogs(logStore);
             if (!active()) return;
             const keys = new Set(imageLogIdentityKeys(log));
             const duplicateLogs = storedLogs.filter((item) => item.id !== log.id && imageLogIdentityKeys(item).some((key) => keys.has(key)));
@@ -873,59 +933,49 @@ export default function ImagePage() {
             if (!active()) return;
             await logStore.setItem(log.id, serializeLog(persistedLog));
             if (!active()) return;
-            await persistImageHistory([persistedLog], categories);
+            const version = revision.current;
+            const saved = await persistImageHistory([persistedLog], categories);
+            if (!active() || version !== revision.current || !saved?.[0]) return;
+            const compact = normalizeLog(saved[0]);
+            if (compact.id === log.id && compact.images.some((item) => isHistoryImage(item.dataUrl))) {
+                await logStore.setItem(log.id, serializeLog(compact));
+                if (active() && version === revision.current) showRecords((items) => items.map((item) => item.id === log.id ? compact : item));
+            }
         })();
         saveLogChainRef.current = nextChain;
         await nextChain;
     };
 
     const refreshLogs = async () => {
-        const nextLogs = await readStoredLogs();
+        const nextLogs = await readStoredLogs(logStore);
         setLogs(nextLogs);
         return nextLogs;
     };
-    const refreshCategories = async () => setCategories(await readStoredCategories());
-
-    const loadAccountImageHistory = async () => {
-        try {
-            accountHistorySyncEnabledRef.current = true;
-            const localLogs = await readStoredLogs();
-            const storedCategories = await readStoredCategories();
-            const remoteLogs = await fetchImageGenerationLogs<GenerationLog>(token);
-            const mergedLogs = await mergeGenerationLogs(remoteLogs, localLogs);
-            const categorized = withWorkflowLogCategories(mergedLogs, storedCategories);
-            await replaceStoredImageHistory(categorized.logs, categorized.categories);
-            setCategories(categorized.categories);
-            setLogs(categorized.logs);
-            return categorized.logs;
-        } catch {
-            // Keep local history available when account sync fails.
-            return undefined;
-        }
-    };
+    const refreshCategories = async () => setCategories(await readStoredCategories(logStore));
 
     const persistImageHistory = async (nextLogs: GenerationLog[], _nextCategories: GenerationCategory[]) => {
         if (!token || !accountHistorySyncEnabledRef.current) return;
-        await saveImageGenerationLogs(token, nextLogs.map(serializeLog)).catch(() => undefined);
+        return saveImageGenerationLogs(token, nextLogs.map(serializeLog)).catch(() => undefined);
     };
 
-    const syncBackendImageTasks = async (baseLogs?: GenerationLog[]) => {
+    const syncBackendImageTasks = async (baseLogs: GenerationLog[], active: () => boolean) => {
         const currentConfig = imageTaskConfig();
-        if (!token) return baseLogs || logsRef.current;
+        if (!token) return baseLogs;
         try {
             const tasks = await listCanvasImageTasks(currentConfig, ["image-workbench", "workflow"]);
+            if (!active()) return;
             const recoverableTasks = tasks.filter(isRecoverableImageTask);
-            if (!recoverableTasks.length) return baseLogs || logsRef.current;
-            const currentLogs = baseLogs || (await readStoredLogs());
-            const mergedLogs = mergeBackendImageTasks(currentLogs, recoverableTasks, currentConfig);
+            if (!recoverableTasks.length) return baseLogs;
+            const mergedLogs = mergeBackendImageTasks(baseLogs, recoverableTasks, currentConfig);
             const taskIds = new Set(recoverableTasks.flatMap(imageTaskIdentityKeys));
             const recoveredLogs = mergedLogs.filter((log) => imageLogIdentityKeys(log).some((key) => taskIds.has(key)));
             await Promise.all(recoveredLogs.map((log) => logStore.setItem(log.id, serializeLog(log))));
+            if (!active()) return;
             setLogs(mergedLogs);
             setResults((value) => mergePendingLogResults(value, recoveredLogs));
             return mergedLogs;
         } catch {
-            return baseLogs || logsRef.current;
+            return baseLogs;
         }
     };
 
@@ -965,7 +1015,7 @@ export default function ImagePage() {
             const taskById = new Map(tasks.map((task) => [task.id, task]));
             await Promise.all(
                 pendingLogs.map(async (log) => {
-                    const logActive = () => !log.providerWorkflowRef || active();
+                    const logActive = active;
                     if (!logActive()) return;
                     const task = taskById.get(imageLogTaskId(log));
                     if (!task) {
@@ -1008,8 +1058,9 @@ export default function ImagePage() {
         if (existing) return existing;
         const nextCategory = { id: nanoid(), name: trimmedName, createdAt: Date.now() };
         const nextCategories = [...categories, nextCategory];
+        revision.current++;
         setCategories(nextCategories);
-        await categoryStore.setItem(CATEGORY_STORE_KEY, nextCategories);
+        await logStore.saveCategories(nextCategories);
         await persistImageHistory(logs, nextCategories);
         return nextCategory;
     };
@@ -1021,8 +1072,9 @@ export default function ImagePage() {
             return;
         }
         const nextCategories = categories.map((item) => (item.id === category.id ? { ...item, name: trimmedName } : item));
+        revision.current++;
         setCategories(nextCategories);
-        await categoryStore.setItem(CATEGORY_STORE_KEY, nextCategories);
+        await logStore.saveCategories(nextCategories);
         await persistImageHistory(logs, nextCategories);
         message.success("已重命名分类");
     };
@@ -1039,7 +1091,7 @@ export default function ImagePage() {
                 const nextLogs = logs.map((log) => ({ ...log, categoryIds: log.categoryIds.filter((id) => id !== category.id) }));
                 setCategories(nextCategories);
                 setLogs(nextLogs);
-                await categoryStore.setItem(CATEGORY_STORE_KEY, nextCategories);
+                await logStore.saveCategories(nextCategories);
                 await Promise.all(nextLogs.map((log) => logStore.setItem(log.id, serializeLog(log))));
                 await persistImageHistory(nextLogs, nextCategories);
                 message.success("已删除分类");
@@ -1262,6 +1314,8 @@ export default function ImagePage() {
                         <ResultsPanel
                             results={results}
                             logs={logs}
+                            historyState={historyState}
+                            onRetryHistory={() => setRetry((n) => n + 1)}
                             categories={categories}
                             resultViewMode={resultViewMode}
                             activeCategoryId={activeResultCategoryId}
@@ -1299,6 +1353,8 @@ export default function ImagePage() {
                             className="min-h-[360px] flex-1 pb-40 lg:pb-44"
                             results={results}
                             logs={logs}
+                            historyState={historyState}
+                            onRetryHistory={() => setRetry((n) => n + 1)}
                             categories={categories}
                             resultViewMode={resultViewMode}
                             activeCategoryId={activeResultCategoryId}
@@ -1388,8 +1444,8 @@ export default function ImagePage() {
                     onWorkflowTaskFailure={handleWorkflowTaskFailure}
                     onGenerationLogSaved={() => {
                         void (async () => {
-                            const nextCategories = await readStoredCategories();
-                            const nextLogs = await readStoredLogs();
+                            const nextCategories = await readStoredCategories(logStore);
+                            const nextLogs = await readStoredLogs(logStore);
                             setCategories(nextCategories);
                             setLogs(nextLogs);
                             await persistImageHistory(nextLogs, nextCategories);
@@ -1731,6 +1787,8 @@ function ResultsPanel({
     className = "",
     results,
     logs,
+    historyState,
+    onRetryHistory,
     categories,
     resultViewMode,
     activeCategoryId,
@@ -1764,6 +1822,8 @@ function ResultsPanel({
     className?: string;
     results: GenerationResult[];
     logs: GenerationLog[];
+    historyState: HistoryState;
+    onRetryHistory: () => void;
     categories: GenerationCategory[];
     resultViewMode: ResultViewMode;
     activeCategoryId: string | null;
@@ -1848,6 +1908,7 @@ function ResultsPanel({
 
     useEffect(() => {
         [...results.flatMap((result) => result.image ? [result.image] : []), ...logs.flatMap((log) => log.images)]
+            .filter((image) => !isHistoryImage(image.dataUrl) && image.dataUrl)
             .forEach((image) => void ensureImagePreview(`image-result:${image.id}`, image.dataUrl, image.storageKey));
     }, [logs, results]);
 
@@ -1857,7 +1918,8 @@ function ResultsPanel({
                 <div className="flex min-w-0 items-center gap-2">
                     <History className="size-4 text-stone-400" />
                     <h2 className="truncate text-xl font-semibold">{activeCategory ? activeCategory.name : "全部结果"}</h2>
-                    <Tag className="m-0">{totalCount}</Tag>
+                    {historyState === "ready" || totalCount > 0 ? <Tag className="m-0">{totalCount}</Tag> : null}
+                    {historyState === "loading" && totalCount > 0 ? <span role="status" className="text-xs text-stone-500">正在同步…</span> : null}
                     {pendingCount ? <Tag className="m-0 px-2 py-1">{pendingCount} 个生成中</Tag> : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
@@ -1895,6 +1957,12 @@ function ResultsPanel({
                     </Button>
                 </div>
             </div>
+            {historyState === "error" ? (
+                <div role="alert" className="mb-3 flex items-center justify-center gap-2 text-sm">
+                    {logs.length ? "历史记录同步失败，已保留本地记录" : "历史记录加载失败"}
+                    <Button size="small" onClick={onRetryHistory}>重新加载</Button>
+                </div>
+            ) : null}
             {shouldShowGrid ? (
                 <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                     {results.map((result, index) =>
@@ -1940,7 +2008,11 @@ function ResultsPanel({
                         />
                     ))}
                 </div>
-            ) : (
+            ) : historyState === "loading" ? (
+                <div role="status" className="flex min-h-[320px] items-center justify-center gap-2 text-sm text-stone-500">
+                    <LoaderCircle className="size-4 animate-spin" />正在加载历史记录…
+                </div>
+            ) : historyState === "error" ? null : (
                 <div className="flex min-h-[320px] flex-col items-center justify-center rounded-lg border border-dashed border-stone-300 text-center dark:border-stone-700 lg:min-h-[560px]">
                     <ImagePlus className="mb-4 size-11 text-stone-400" />
                     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有生成图片" />
@@ -1987,9 +2059,10 @@ function CategoryCard({
             <div className="pointer-events-none absolute inset-0 overflow-hidden">
                 {images.length ? (
                     <>
-                        {images.map((image, index) => (
-                            <img
-                                key={`${image.id}-${index}`}
+                        {images.map((image, index) => {
+                            const Thumbnail = isHistoryImage(image.dataUrl) ? HistoryImage : "img";
+                            return <Thumbnail
+                                key={`${image.id}-${index}-${isHistoryImage(image.dataUrl) ? image.dataUrl : ""}`}
                                 src={previewUrlFor(`image-result:${image.id}`, image.storageKey || image.dataUrl) || image.dataUrl}
                                 alt=""
                                 className={`${images.length === 1 ? "inset-0 size-full rounded-none border-0" : "h-[92%] w-[86%] rounded-lg border border-white/80 dark:border-stone-900"} absolute object-cover shadow-xl transition-transform duration-200 group-hover:scale-[1.02]`}
@@ -1999,8 +2072,8 @@ function CategoryCard({
                                     transform: images.length === 1 ? "none" : `rotate(${(index - 2) * 4}deg)`,
                                     zIndex: index + 1,
                                 }}
-                            />
-                        ))}
+                            />;
+                        })}
                     </>
                 ) : (
                     <div className="flex size-full items-center justify-center text-sm text-stone-500">暂无图片</div>
@@ -2268,14 +2341,18 @@ function HistoryLogCard({
                     {selected ? <Button size="small" danger type="text" icon={<Trash2 className="size-3.5" />} onClick={onDelete} /> : null}
                 </div>
                 <div className="absolute right-1.5 top-1.5 z-10 flex gap-1">
-                    {firstImage && !firstImage.storageKey?.startsWith("server:") ? <Tag className="m-0 text-[10px]" color="gold">临时URL</Tag> : null}
+                    {firstImage && !isHistoryImage(firstImage.dataUrl) && !firstImage.storageKey?.startsWith("server:") ? <Tag className="m-0 text-[10px]" color="gold">临时URL</Tag> : null}
                     <Tag className="m-0 text-[10px]" color={log.status === "生成中" ? "processing" : log.failCount ? "red" : "blue"}>
                         {log.status === "生成中" ? "生成中" : log.failCount ? `失败 ${log.failCount}` : "成功"}
                     </Tag>
                     <Tag className="m-0 text-[10px]">{log.imageCount} 张</Tag>
                 </div>
-                {firstImage ? (
+                {firstImage && isHistoryImage(firstImage.dataUrl) ? (
+                    <HistoryImage key={firstImage.dataUrl} src={firstImage.dataUrl} alt={`历史结果 ${index + 1}`} preview className="aspect-[4/3] w-full" />
+                ) : firstImage ? (
                     <Image src={previewUrlFor(`image-result:${firstImage.id}`, firstImage.storageKey || firstImage.dataUrl) || firstImage.dataUrl} preview={{ src: firstImage.dataUrl }} alt={`历史结果 ${index + 1}`} styles={{ root: { display: "block", width: "100%" } }} className="aspect-[4/3] object-cover" />
+                ) : log.images.some((item) => item.storageKey) ? (
+                    <div className="flex size-full items-center justify-center text-sm">正在读取图片…</div>
                 ) : (
                     <div className="flex size-full flex-col items-center justify-center gap-2 p-5 text-center text-sm text-red-500">
                         <AlertCircle className="size-7" />
@@ -2284,7 +2361,9 @@ function HistoryLogCard({
                 )}
                 {displayImages.length > 1 ? (
                     <div className="absolute bottom-1.5 left-1.5 right-1.5 flex gap-1 overflow-hidden">
-                        {displayImages.slice(0, 4).map((image) => (
+                        {displayImages.slice(0, 4).map((image) => isHistoryImage(image.dataUrl) ? (
+                            <HistoryImage key={image.dataUrl} src={image.dataUrl} alt="" className="size-8 shrink-0 overflow-hidden rounded" />
+                        ) : (
                             <img key={image.id} src={previewUrlFor(`image-result:${image.id}`, image.storageKey || image.dataUrl) || image.dataUrl} alt="" className="size-8 shrink-0 rounded border border-white/80 object-cover shadow-sm dark:border-stone-900/80" />
                         ))}
                     </div>
@@ -2734,39 +2813,30 @@ function errorDetail(error: unknown) {
     }
 }
 
-async function readStoredLogs() {
+async function readStoredLogs(store: ImageHistoryStore) {
     if (typeof window === "undefined") return [];
-    try {
-        const values: GenerationLog[] = [];
-        await logStore.iterate<GenerationLog, void>((value) => {
-            values.push(value);
-        });
-        const logs = await Promise.all(values.map(normalizeLog));
-        return dedupeGenerationLogs(logs);
-    } catch {
-        return [];
-    }
+    const entries = await store.values<GenerationLog>().catch(() => []);
+    const logs = entries.map(normalizeLog);
+    // Legacy unscoped entries can also be copies of previously signed-in accounts.
+    return dedupeGenerationLogs(store.userId ? logs : logs.filter((log) =>
+        log.config.channelMode !== "remote" && !log.task?.source && !log.task?.source_id));
 }
 
-async function readStoredCategories() {
-    if (typeof window === "undefined") return [];
-    try {
-        const value = await categoryStore.getItem<GenerationCategory[]>(CATEGORY_STORE_KEY);
-        return Array.isArray(value) ? value.filter((item) => item.id && item.name).sort((a, b) => a.createdAt - b.createdAt) : [];
-    } catch {
-        return [];
-    }
+async function readStoredCategories(store: ImageHistoryStore) {
+    const items = await store.categories<GenerationCategory>().catch(() => null);
+    return Array.isArray(items) ? items.filter((item) => item.id && item.name).sort((a, b) => a.createdAt - b.createdAt) : [];
 }
 
-async function replaceStoredImageHistory(logs: GenerationLog[], categories: GenerationCategory[]) {
-    if (typeof window === "undefined") return;
-    await logStore.clear();
-    await Promise.all(logs.map((log) => logStore.setItem(log.id, serializeLog(log))));
-    await categoryStore.setItem(CATEGORY_STORE_KEY, categories);
-    await deleteUnusedImagePreviews(
-        "image-result:",
-        new Set(logs.flatMap((log) => log.images.map((image) => `image-result:${image.id}`))),
-    );
+async function updateStoredHistory(store: ImageHistoryStore, previous: GenerationLog[], logs: GenerationLog[], categories: GenerationCategory[]) {
+    const old = new Map(previous.map((item) => [item.id, item]));
+    const writes: Promise<unknown>[] = [];
+    for (const log of logs) {
+        const before = old.get(log.id);
+        old.delete(log.id);
+        const value = serializeLog(log);
+        if (!before || JSON.stringify(serializeLog(before)) !== JSON.stringify(value)) writes.push(store.setItem(log.id, value));
+    }
+    await Promise.all([...writes, store.saveCategories(categories), ...Array.from(old.keys(), store.removeItem)]);
 }
 
 function withWorkflowLogCategories(logs: GenerationLog[], categories: GenerationCategory[]) {
@@ -2825,11 +2895,10 @@ function shouldPreserveLocalImageLogDuringRemoteMerge(log: GenerationLog, remote
     return !keys.length || !keys.some((key) => remoteKeys.has(key));
 }
 
-async function mergeGenerationLogs(remoteLogs: GenerationLog[], localLogs: GenerationLog[]) {
-    const normalizedRemote = await Promise.all(remoteLogs.map(normalizeLog));
-    const normalizedLocal = await Promise.all(localLogs.map(normalizeLog));
+function mergeGenerationLogs(remoteLogs: GenerationLog[], localLogs: GenerationLog[]) {
+    const normalizedRemote = remoteLogs.map(normalizeLog);
     const remoteKeys = new Set(normalizedRemote.flatMap(imageLogIdentityKeys));
-    const preservedLocal = normalizedLocal.filter((log) => shouldPreserveLocalImageLogDuringRemoteMerge(log, remoteKeys));
+    const preservedLocal = localLogs.filter((log) => shouldPreserveLocalImageLogDuringRemoteMerge(log, remoteKeys));
     return dedupeGenerationLogs([...normalizedRemote, ...preservedLocal]);
 }
 
@@ -2841,24 +2910,40 @@ function mergeGenerationCategories(remoteCategories: GenerationCategory[], local
     return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt);
 }
 
-async function normalizeLog(log: Partial<GenerationLog>): Promise<GenerationLog> {
-    const references = await Promise.all(
-        (log.references || []).map(async (item) => ({
-            ...item,
-            dataUrl: await resolveImageUrl(item.storageKey, item.dataUrl),
-        })),
-    );
-    const images = await Promise.all(
-        (log.images || []).map(async (item) => {
-            const dataUrl = await resolveImageUrl(item.storageKey, item.dataUrl);
-            return { ...item, dataUrl };
-        }),
-    );
-    const visibleImages = images.filter((image) => Boolean(image.dataUrl));
+// Storage providers (particularly WebDAV) may be slow. Resolve keys after the list renders.
+function useResolvedHistory(records: GenerationLog[]) {
+    const [urls, setUrls] = useState<Map<string, string>>(() => new Map());
+    useEffect(() => {
+        let active = true;
+        const sources = new Map<string, string>();
+        for (const log of records) {
+            for (const item of [...log.references, ...log.images]) {
+                if (item.storageKey && !urls.has(item.storageKey)) sources.set(item.storageKey, item.dataUrl);
+            }
+        }
+        for (const [key, fallback] of sources) {
+            void resolveImageUrl(key, fallback).then((url) => {
+                if (url && active) setUrls((previous) => new Map(previous).set(key, url));
+            }).catch(() => undefined);
+        }
+        return () => { active = false; };
+    }, [records]);
+    return useMemo(() => {
+        if (!urls.size) return records;
+        const resolve = <T extends { storageKey?: string; dataUrl: string }>(item: T) => {
+            const url = item.storageKey && urls.get(item.storageKey);
+            return url ? { ...item, dataUrl: url } : item;
+        };
+        return records.map((log) => ({ ...log, references: log.references.map(resolve), images: log.images.map(resolve) }));
+    }, [records, urls]);
+}
+
+function normalizeLog(log: Partial<GenerationLog>): GenerationLog {
+    const references = log.references || [];
+    const visibleImages = (log.images || []).filter((image) => Boolean(image.dataUrl || image.storageKey));
     if (!visibleImages.length && log.status === "成功") {
-        const taskImageUrl = log.task?.image_url || log.task?.url || "";
-        const dataUrl = await resolveImageUrl(log.task?.storageKey, taskImageUrl);
-        if (dataUrl) {
+        const dataUrl = log.task?.image_url || log.task?.url || "";
+        if (dataUrl || log.task?.storageKey) {
             visibleImages.push({
                 id: log.task?.id || log.id || nanoid(),
                 dataUrl,
@@ -2871,11 +2956,6 @@ async function normalizeLog(log: Partial<GenerationLog>): Promise<GenerationLog>
             });
         }
     }
-    await Promise.all(
-        visibleImages.map((image) =>
-            ensureImagePreview(`image-result:${image.id}`, image.dataUrl, image.storageKey, image.storageKey || image.dataUrl, true),
-        ),
-    );
     const config = normalizeLogConfig(log);
     return {
         id: log.id || nanoid(),
@@ -2911,6 +2991,7 @@ async function normalizeLog(log: Partial<GenerationLog>): Promise<GenerationLog>
 function serializeLog(log: GenerationLog): GenerationLog {
     return {
         ...log,
+        task: log.task?.url?.startsWith("data:image/") && log.task.url === log.task.image_url ? { ...log.task, url: undefined } : log.task,
         references: log.references.map((item) => ({ ...item, dataUrl: persistableImageUrl(item.dataUrl, item.storageKey) })),
         images: log.images.map((image) => ({ ...image, dataUrl: persistableImageUrl(image.dataUrl, image.storageKey) })),
         thumbnails: log.images.map((image) => persistableImageUrl(image.dataUrl, image.storageKey)),

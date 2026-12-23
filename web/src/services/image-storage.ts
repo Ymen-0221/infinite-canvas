@@ -7,6 +7,7 @@ import { nanoid } from "nanoid";
 import { createImageThumbnail } from "@/lib/image-thumbnail";
 import { detectedImageMime, imageMime, readImageMeta } from "@/lib/image-utils";
 import { deleteAnonymousStorageFile, uploadAnonymousStorageFile } from "@/services/anonymous-storage";
+import { fetchHistoryImage, isHistoryImage } from "@/services/api/generation-logs";
 import { apiGet } from "@/services/api/request";
 import { comfyOutputStorageKey } from "@/services/api/workflow-generation";
 import { useUserStore } from "@/stores/use-user-store";
@@ -390,8 +391,12 @@ export async function uploadImage(input: string | Blob, options: UploadImageOpti
     return { url: urlObj, storageKey, width: meta.width, height: meta.height, bytes: blob.size, mimeType: blob.type || meta.mimeType };
 }
 
+function fetchImageSource(source: string) {
+    return isHistoryImage(source) ? fetchHistoryImage(source, useUserStore.getState().token) : fetch(getProxyUrl(source));
+}
+
 export async function readRemoteImageFile(source: string | Response, basename: string, reportedMime?: string) {
-    const response = typeof source === "string" ? await fetch(getProxyUrl(source)) : source;
+    const response = typeof source === "string" ? await fetchImageSource(source) : source;
     if (!response.ok) {
         const payload = await response.json().catch(() => null) as { msg?: string } | null;
         throw new Error(payload?.msg || "代理图片拉取失败：" + response.status);
@@ -592,8 +597,7 @@ export async function imageToDataUrl(image: { url?: string; dataUrl?: string; st
     for (const url of urls) {
         if (url.startsWith("data:")) return url;
         try {
-            const proxyUrl = getProxyUrl(url);
-            const response = await fetch(proxyUrl);
+            const response = await fetchImageSource(url);
             if (!response.ok) {
                 lastError = `读取参考图失败：${response.status}`;
                 continue;

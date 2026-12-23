@@ -12,6 +12,7 @@ import { AssetPickerModal, type InsertAssetPayload } from "@/app/(user)/canvas/c
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { formatBytes, formatDuration, getDataUrlByteSize, imageMime, readImageMeta } from "@/lib/image-utils";
 import { createCanvasImageTask, requestEdit, requestGeneration, requestImageQuestion, type CanvasImageTask } from "@/services/api/image";
+import { imageHistoryStore } from "@/services/image-history-store";
 import { saveImageGenerationLogs } from "@/services/api/generation-logs";
 import { deleteUserWorkflow, draftUserWorkflow, fetchUserConfig, fetchUserWorkflows, saveUserWorkflow, type CreativeWorkflowRecord } from "@/services/api/user-config";
 import { deleteStoredImages, downloadGeneratedImage, imageToDataUrl, uploadImage } from "@/services/image-storage";
@@ -182,10 +183,7 @@ type GenerationCategory = { id: string; name: string; createdAt: number };
 
 const WORKFLOW_STORE_KEY = "infinite-canvas:creative-workflows";
 const SERIES_DRAFT_STORE_PREFIX = "infinite-canvas:series-drafts:";
-const CATEGORY_STORE_KEY = "infinite-canvas:image_generation_categories";
 const workflowStore = localforage.createInstance({ name: "infinite-canvas", storeName: "creative_workflows" });
-const imageLogStore = localforage.createInstance({ name: "infinite-canvas", storeName: "image_generation_logs" });
-const categoryStore = localforage.createInstance({ name: "infinite-canvas", storeName: "image_generation_categories" });
 
 const variableTypeOptions: Array<{ value: WorkflowVariableType; label: string }> = [
     { value: "text", label: "短文本" },
@@ -221,6 +219,7 @@ export function CreativeWorkflowWorkspace({
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const token = useUserStore((state) => state.token);
+    const imageLogStore = imageHistoryStore(useUserStore((state) => state.user?.id || ""));
     const isUserReady = useUserStore((state) => state.isReady);
     const [workflows, setWorkflows] = useState<CreativeWorkflow[]>([]);
     const [editingWorkflow, setEditingWorkflow] = useState<CreativeWorkflow | null>(null);
@@ -756,7 +755,7 @@ export function CreativeWorkflowWorkspace({
         seriesTitle?: string;
         seriesIndex?: number;
     }) => {
-        const category = await ensureWorkflowCategory(workflow.name);
+        const category = await ensureWorkflowCategory(workflow.name, imageLogStore);
         const taskLogs = Array.from({ length: count }, (_, index) => {
             const id = nanoid();
             const clientTaskId = `client_workflow_image_task_${taskId}_${index}`;
@@ -854,7 +853,7 @@ export function CreativeWorkflowWorkspace({
                     };
                 }),
             );
-            const category = await ensureWorkflowCategory(workflow.name);
+            const category = await ensureWorkflowCategory(workflow.name, imageLogStore);
             const log = buildImageHistoryLog({
                 workflow,
                 prompt,
@@ -2097,14 +2096,14 @@ function buildImageHistoryLog({
     };
 }
 
-async function ensureWorkflowCategory(name: string) {
+async function ensureWorkflowCategory(name: string, store: ReturnType<typeof imageHistoryStore>) {
     const trimmed = name.trim();
     if (!trimmed) return null;
-    const categories = (await categoryStore.getItem<GenerationCategory[]>(CATEGORY_STORE_KEY)) || [];
+    const categories = (await store.categories<GenerationCategory>()) || [];
     const existing = categories.find((item) => item.name === trimmed);
     if (existing) return existing;
     const nextCategory = { id: nanoid(), name: trimmed, createdAt: Date.now() };
-    await categoryStore.setItem(CATEGORY_STORE_KEY, [...categories, nextCategory]);
+    await store.saveCategories([...categories, nextCategory]);
     return nextCategory;
 }
 

@@ -91,6 +91,7 @@ func DB() (*gorm.DB, error) {
 			&model.VideoTask{},
 			&model.VideoGenerationLog{},
 			&model.ImageGenerationLog{},
+			&model.ImageGenerationAsset{},
 			&model.CanvasImageTask{},
 			&model.CanvasAudioTask{},
 			&model.CanvasProject{},

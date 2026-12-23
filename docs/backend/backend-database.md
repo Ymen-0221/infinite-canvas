@@ -31,6 +31,7 @@ description: 当前后端主要数据表与字段说明
 - `video_tasks`
 - `video_generation_logs`
 - `image_generation_logs`
+- `image_generation_assets`
 - `canvas_image_tasks`
 - `canvas_audio_tasks`
 - `comfy_bridges`
@@ -231,7 +232,7 @@ S3/R2 与 WebDAV 共用的媒体文件索引表，不保存画布、素材列表
 
 ### image_generation_logs
 
-生图工作台成果历史表。当前先提供后端表和接口，前端生图工作台后续再接入；字段设计和软删除策略与 `video_generation_logs` 一致。
+生图工作台成果历史表。内嵌的常用位图结果另存为原图及缩略图，卡片中仅保留受登录保护的地址。读取旧记录时按原内容比对并在事务中转换，并发更新或删除优先。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -244,6 +245,12 @@ S3/R2 与 WebDAV 共用的媒体文件索引表，不保存画布、素材列表
 | `created_at` | string | 创建时间 |
 | `updated_at` | string | 更新时间 |
 | `deleted_at` | string | 软删除时间，空字符串表示未删除 |
+
+### image_generation_assets
+
+每条历史的同一原图仅存一份。`id` 根据账号、记录与图片内容生成，`user_id` 和 `log_id` 标识归属，`content_type` 为实际图片类型，`original` 保留原始字节，`preview` 为最长边不超过 512 像素的 JPEG 缩略图。缩略图生成失败时保留原图。删除历史时在同一事务内移除对应图片。
+
+登录后通过 `GET /api/v1/generation-logs/images/assets/:id` 按账号取原图，附加 `?preview=1` 取缩略图。返回图片二进制，其他账号无法读取。
 
 ### canvas_image_tasks
 

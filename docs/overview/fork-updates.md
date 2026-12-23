@@ -31,6 +31,7 @@ description: 同步上游版本时识别并保留所有尚未被上游包含的�
 
 | 定制改动 | 主要位置 | 回归检查 |
 | --- | --- | --- |
+| 生图历史加载与原图存储 | `service/image_history_assets.go`、`repository/generation_log.go`、`generation-logs` 接口、`image` 工作台和工作流缓存 | 备份含原图表的整个数据库。用副本检验原图字节一致、历史列表无重复内嵌结果、账号隔离、删除、缩略图、按需原图、预览及重绘。模拟慢网、失败重试与任务恢复。回退到不支持原图表的版本前，先将图片引用还原为内嵌数据。 |
 | 顶部广告管理 | `model/setting.go`、`service/announcements.go`、`admin/announcements`、顶部广告组件 | 隔离环境检查原有四条广告、文字和链接编辑、单条显隐、总开关、排序、恢复默认与空列表。关闭后访客接口为空，重新开启保留配置及访客关闭记忆。 |
 | 首页轮播图管理 | `service/home_banners.go`、`handler/home_banners.go`、`admin/home-banners`、首页与轮播组件 | 先在隔离环境验证本地上传、外链、点击动作、排序和显隐。访客只能读取启用的条目。空列表不恢复默认，单图不重复。部署前备份数据库与 `data/home-banners/`。 |
 | 后台图片模型测试 | `handler/settings.go`、`service/admin_image_test_request.go`、后台设置页 | 用仅支持生图的渠道验证单次和批量测试。确认前不发送生图请求；确认后走图片生成接口；成功可预览，失败有提示，停止后不再发起后续请求。 |

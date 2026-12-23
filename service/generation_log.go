@@ -78,6 +78,19 @@ func CurrentUserImageGenerationLogs(ctx context.Context) ([]json.RawMessage, err
 	if err != nil {
 		return nil, err
 	}
+	for i := range logs {
+		original := logs[i].PayloadJSON
+		if err := splitHistoryImages(user.ID, &logs[i]); err != nil {
+			return nil, err
+		}
+		if len(logs[i].Assets) > 0 {
+			if err := repository.CompactImageGenerationLog(logs[i], original); err != nil {
+				current, readErr := repository.ListImageGenerationLogs(user.ID, generationLogLimit)
+				return imageGenerationPayloads(current), readErr
+			}
+			logs[i].Assets = nil
+		}
+	}
 	return imageGenerationPayloads(logs), nil
 }
 
@@ -91,6 +104,9 @@ func SaveCurrentUserImageGenerationLogs(ctx context.Context, raws []json.RawMess
 	for _, raw := range raws {
 		log := imageGenerationLogFromPayload(raw)
 		if log.ID != "" {
+			if err := splitHistoryImages(user.ID, &log); err != nil {
+				return nil, err
+			}
 			logs = append(logs, log)
 		}
 	}
@@ -273,4 +289,3 @@ func migrateUserImageGenerationLogs(userID string) error {
 	_, err = repository.SaveUserConfig(config)
 	return err
 }
-

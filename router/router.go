@@ -127,6 +127,9 @@ func New() *gin.Engine {
 		handler.DeleteUserVideoGenerationLog(c.Writer, c.Request, c.Param("id"))
 	})
 	v1.GET("/generation-logs/images", gin.WrapF(handler.UserImageGenerationLogs))
+	v1.GET("/generation-logs/images/assets/:id", func(c *gin.Context) {
+		handler.UserHistoryImage(c.Writer, c.Request, c.Param("id"))
+	})
 	v1.POST("/generation-logs/images", gin.WrapF(handler.SaveUserImageGenerationLogs))
 	v1.POST("/generation-logs/images/delete", gin.WrapF(handler.DeleteUserImageGenerationLogs))
 	v1.DELETE("/generation-logs/images/:id", func(c *gin.Context) {
