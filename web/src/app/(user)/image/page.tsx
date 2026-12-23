@@ -197,16 +197,15 @@ function ImageWorkbench({ userId }: { userId: string }) {
     const model = effectiveConfig.imageModel || effectiveConfig.model;
     const canGenerate = Boolean(prompt.trim() || config.imageWorkflowRef);
     const generationCount = Math.max(1, Math.min(10, Number(config.count) || 1));
-    const pendingCount = results.filter((item) => item.status === "pending").length;
-    const pendingLogCount = logs.filter((log) => log.status === "生成中" && log.task && !log.images.length).length;
+    const pendingLogs = useMemo(() => logs.filter((log) => log.status === "生成中" && log.task && !log.images.length), [logs]);
+    // Show cached tasks immediately without starting polling or persisting stale results.
+    const displayedResults = useMemo(() => historyState === "loading" && pendingLogs.length
+        ? mergePendingLogResults(results, pendingLogs)
+        : results, [historyState, pendingLogs, results]);
+    const pendingCount = displayedResults.filter((item) => item.status === "pending").length;
+    const pendingLogCount = pendingLogs.length;
     const usesBackendImageTasks = (value: AiConfig) => value.channelMode === "remote" || (value.channelMode === "local" && Boolean(token));
     const imageTaskConfig = () => effectiveConfigRef.current;
-
-    const restorePendingLogResults = (sourceLogs: GenerationLog[]) => {
-        const pendingLogs = sourceLogs.filter((log) => log.status === "生成中" && log.task && !log.images.length);
-        if (!pendingLogs.length) return;
-        setResults((value) => mergePendingLogResults(value, pendingLogs));
-    };
 
     const pollPendingLogsOnce = (sourceLogs: GenerationLog[], context: WorkflowPollContext) => {
         const pendingLogs = sourceLogs.filter((log) => log.status === "生成中" && log.task && !log.images.length && !pollingLogIdsRef.current.has(log.id));
@@ -255,8 +254,8 @@ function ImageWorkbench({ userId }: { userId: string }) {
     }, [token, userId]);
 
     useEffect(() => {
-        if (historyState !== "loading") restorePendingLogResults(logs);
-    }, [logs, historyState]);
+        if (historyState !== "loading" && pendingLogs.length) setResults((value) => mergePendingLogResults(value, pendingLogs));
+    }, [pendingLogs, historyState]);
 
     useEffect(() => {
         if (!isUserReady || (token && !userId)) return;
@@ -1312,7 +1311,7 @@ function ImageWorkbench({ userId }: { userId: string }) {
                             uploadingCount={uploadingCount}
                         />
                         <ResultsPanel
-                            results={results}
+                            results={displayedResults}
                             logs={logs}
                             historyState={historyState}
                             onRetryHistory={() => setRetry((n) => n + 1)}
@@ -1351,7 +1350,7 @@ function ImageWorkbench({ userId }: { userId: string }) {
                     <>
                         <ResultsPanel
                             className="min-h-[360px] flex-1 pb-40 lg:pb-44"
-                            results={results}
+                            results={displayedResults}
                             logs={logs}
                             historyState={historyState}
                             onRetryHistory={() => setRetry((n) => n + 1)}
