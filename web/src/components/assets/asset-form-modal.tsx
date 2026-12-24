@@ -7,7 +7,7 @@ import { App, AutoComplete, Button, Form, Input, Modal, Select, Space, Tag, Typo
 import { formatBytes, readFileAsDataUrl } from "@/lib/image-utils";
 import { uploadAssetMediaFile } from "@/services/file-storage";
 import { uploadImage } from "@/services/image-storage";
-import { useAssetStore, type Asset, type AssetKind, type AudioAsset, type ImageAsset, type VideoAsset } from "@/stores/use-asset-store";
+import { useAccountAssets, useAssetStore, type Asset, type AssetKind, type AudioAsset, type ImageAsset, type VideoAsset } from "@/stores/use-asset-store";
 
 type AssetFormValues = {
     kind: AssetKind;
@@ -34,7 +34,7 @@ export function AssetFormModal({ open, asset = null, onClose }: AssetFormModalPr
     const coverInputRef = useRef<HTMLInputElement>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
     const mediaInputRef = useRef<HTMLInputElement>(null);
-    const assets = useAssetStore((state) => state.assets);
+    const { assets } = useAccountAssets(open);
     const addAsset = useAssetStore((state) => state.addAsset);
     const updateAsset = useAssetStore((state) => state.updateAsset);
     const [formKind, setFormKind] = useState<AssetKind>("text");

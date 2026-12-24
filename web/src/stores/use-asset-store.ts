@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { useEffect } from "react";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 
 import { nanoid } from "nanoid";
@@ -34,30 +35,47 @@ type AssetBase<T extends AssetKind> = {
 type AssetStore = {
     pending?: Record<string, { owner: string; change: string; edit: boolean; cleanup: string[]; blocked?: boolean }>;
     assets: Asset[];
+    owner?: string;
     addAsset: (asset: Omit<Asset, "id" | "createdAt" | "updatedAt">) => string;
     updateAsset: (id: string, patch: Partial<Omit<Asset, "id" | "createdAt">>) => void;
     removeAsset: (id: string) => void;
-    hydrateAccountAssets: (token: string, syncEnabled?: boolean) => Promise<void>;
+    hydrateAccountAssets: (token: string) => Promise<void>;
     syncAccountAssets: (token: string) => Promise<void>;
     stopAccountAssetSync: () => void;
     cleanupImages: (extra?: unknown, storageKeys?: ReadonlyMap<string, string>, ownerToken?: string) => void;
 };
 
 const ASSET_STORE_KEY = "infinite-canvas:asset_store";
-let activeAssetSyncToken = "";
-let accountAssetSyncEnabled = false;
+const assetKey = (owner: string) => ASSET_STORE_KEY + (owner ? ":account:" + encodeURIComponent(owner) : ":guest");
+let activeAssetSyncToken: string | undefined;
+let accountAssetSyncEnabled: boolean | undefined;
 let assetSync = Promise.resolve();
-let hydrated: () => void;
-const ready = new Promise<void>(resolve => { hydrated = resolve; });
+let ready = Promise.resolve();
+let cacheReady = false;
+
+// Local blobs are shared. Include the older unscoped cache and inactive accounts before deleting any.
+export async function collectStoredAssetKeys(keys = new Set<string>()) {
+    const current = assetKey(useUserStore.getState().user?.id || "");
+    collectImageStorageKeys(useAssetStore.getState().assets, keys, undefined, undefined, true);
+    for (const name of await localforage.keys()) {
+        if (name !== ASSET_STORE_KEY && !name.startsWith(ASSET_STORE_KEY + ":")) continue;
+        if (cacheReady && name === current) continue;
+        const raw = await localForageStorage.getItem(name);
+        if (raw) collectImageStorageKeys(JSON.parse(raw).state.assets, keys, undefined, undefined, true);
+    }
+    return keys;
+}
 
 export async function pendingAssetKeys(token: string, readShared: boolean) {
     const keys = new Set<string>();
     const owner = useUserStore.getState().user?.id;
     if (!owner || !token) return keys;
+    await ready;
     const states = [useAssetStore.getState()];
     if (readShared) {
-        const read = () => localForageStorage.getItem(ASSET_STORE_KEY);
-        const value = await (navigator.locks ? navigator.locks.request(ASSET_STORE_KEY, read) : read());
+        const key = assetKey(owner);
+        const read = () => localForageStorage.getItem(key);
+        const value = await (navigator.locks ? navigator.locks.request(key, read) : read());
         if (value) states.push((JSON.parse(value) as StorageValue<AssetStore>).state);
     }
     if (useUserStore.getState().token !== token) throw new Error("登录状态已变化");
@@ -73,6 +91,73 @@ export async function pendingAssetKeys(token: string, readShared: boolean) {
 let syncTimer: number | null = null;
 
 type AssetSnapshot = { assets: Asset[] };
+
+// Pending edits keep syncing even when no asset browser is open.
+const useAssetSession = create<{ owner: string; status: "idle" | "loading" | "ready" | "error" }>(() => ({ owner: "", status: "idle" }));
+const emptyAssets: Asset[] = [];
+
+export function connectAssetSync(token: string, owner: string, enabled: Promise<boolean>) {
+    const auth = useUserStore.getState();
+    if (token !== auth.token || owner !== (auth.user?.id || "") || token === activeAssetSyncToken) return;
+    activeAssetSyncToken = token;
+    const key = assetKey(owner);
+    const schedulePending = () => {
+        if (cacheReady && accountAssetSyncEnabled && Object.values(useAssetStore.getState().pending || {}).some(p => !p.blocked && p.owner === owner))
+            scheduleAssetSync();
+    };
+    void enabled.then(value => {
+        if (token !== activeAssetSyncToken) return;
+        accountAssetSyncEnabled = value;
+        schedulePending();
+    });
+    ready = (async () => {
+        const saved = await assetStorage.getItem(key);
+        if (token !== activeAssetSyncToken) return;
+        const local = saved?.state;
+        const state = useAssetStore.getState();
+        const pending = { ...local?.pending, ...state.pending };
+        const assets = [...state.assets, ...(local?.assets || []).filter(a => !state.pending?.[a.id])];
+        lastPending = local?.pending;
+        // Include additions made by a workbench while IndexedDB was still opening.
+        cacheReady = !!state.assets.length || (!!owner && saved?.version === undefined);
+        useAssetStore.setState({ owner, assets, pending });
+        cacheReady = true;
+        useAssetSession.setState({ owner, status: token ? "idle" : "ready" });
+        schedulePending();
+    })().catch(() => {
+        if (token === activeAssetSyncToken) useAssetSession.setState({ owner, status: "error" });
+    });
+}
+
+export function useAccountAssets(open = true) {
+    const token = useUserStore(state => state.token);
+    const owner = useUserStore(state => state.user?.id);
+    const session = useAssetSession();
+    const assets = useAssetStore(state => state.assets);
+    const cachedOwner = useAssetStore(state => state.owner);
+    const active = (owner || "") === session.owner && token === activeAssetSyncToken;
+    useEffect(() => {
+        if (!open || !active || !token || !cacheReady || useAssetSession.getState().status !== "idle") return;
+        useAssetSession.setState({ status: "loading" });
+        const pending = useAssetSession.getState();
+        const finish = (status: "ready" | "error") => {
+            if (pending === useAssetSession.getState()) useAssetSession.setState({ status });
+        };
+        void useAssetStore.getState().hydrateAccountAssets(token).then(() => finish("ready"), () => finish("error"));
+    }, [open, active, token, session.status]);
+    const loaded = active && session.status === "ready";
+    const visible = (owner || "") === cachedOwner;
+    const failed = active && session.status === "error";
+    return {
+        assets: visible ? assets : emptyAssets,
+        loading: !loaded && !failed,
+        failed,
+        retry: () => {
+            if (cacheReady) useAssetSession.setState({ status: "idle" });
+            else window.location.reload();
+        },
+    };
+}
 
 async function resolveStoredAsset(asset: Asset): Promise<Asset> {
     if (asset.kind === "video" && asset.data.storageKey) return { ...asset, data: { ...asset.data, url: await resolveMediaUrl(asset.data.storageKey, asset.data.url) } };
@@ -92,14 +177,29 @@ async function resolveStoredAsset(asset: Asset): Promise<Asset> {
 let lastPending: AssetStore["pending"];
 const assetStorage: PersistStorage<AssetStore> = {
     getItem: async (name) => {
+        const { token, user } = useUserStore.getState();
+        const owner = user?.id;
         const value = await localForageStorage.getItem(name);
+        if (token !== activeAssetSyncToken) return null;
+        if (!value && owner) {
+            // Only pending changes have an explicit owner in the old shared snapshot.
+            const legacy = await localForageStorage.getItem(ASSET_STORE_KEY);
+            if (!legacy) return null;
+            const { assets, pending } = (JSON.parse(legacy) as StorageValue<AssetStore>).state;
+            const changes = Object.fromEntries(Object.entries(pending || {}).filter(([, p]) => p.owner === owner));
+            return { state: { owner, pending: changes, assets: assets.filter(a => changes[a.id]) } as AssetStore };
+        }
         if (!value) return null;
         const parsed = JSON.parse(value) as StorageValue<AssetStore>;
-        lastPending = parsed.state.pending;
-        parsed.state.assets = await Promise.all(parsed.state.assets.map(a => resolveStoredAsset(a).catch(() => a)));
+        // Resolving server URLs may fetch files. Wait until the asset browser opens.
+        parsed.state.assets = await Promise.all(parsed.state.assets.map(a =>
+            owner && a.kind !== "text" && a.data.storageKey?.startsWith("server:") ? a : resolveStoredAsset(a).catch(() => a),
+        ));
         return parsed;
     },
-    setItem: (name, value) => {
+    setItem: (_, value) => {
+        if (!cacheReady) return;
+        const name = assetKey(value.state.owner || "");
         const previous = lastPending;
         const { assets, pending } = value.state;
         lastPending = pending;
@@ -134,26 +234,21 @@ export const useAssetStore = create<AssetStore>()(
             },
             updateAsset: (id, patch) => saveAsset(id, undefined, patch),
             removeAsset: id => saveAsset(id),
-            hydrateAccountAssets: async (token, syncEnabled = false) => {
-                if (!token) return;
-                await ready;
-                if (token !== useUserStore.getState().token) return;
-                if (activeAssetSyncToken !== token) get().stopAccountAssetSync();
-                activeAssetSyncToken = token;
-                accountAssetSyncEnabled = syncEnabled;
-                if (syncEnabled && Object.values(get().pending || {}).some(p => !p.blocked && p.owner === useUserStore.getState().user?.id)) scheduleAssetSync();
+            hydrateAccountAssets: async (token) => {
+                if (!token || token !== activeAssetSyncToken) return;
                 return serialAssetSync(token, async () => {
                     const remote = await fetchUserAssetData<AssetSnapshot>(token);
+                    if (token !== useUserStore.getState().token || token !== activeAssetSyncToken) return;
                     const remoteAssets = await Promise.all(
                         (Array.isArray(remote?.assets) ? remote.assets : []).map((asset) =>
-                            asset.kind === "image" && asset.data.storageKey?.startsWith("image:") ? resolveStoredAsset(asset) : asset,
+                            asset.kind !== "text" && asset.data.storageKey ? resolveStoredAsset(asset).catch(() => asset) : asset,
                         ),
                     );
                     if (token !== useUserStore.getState().token || token !== activeAssetSyncToken) return;
-                    if (syncEnabled) {
+                    if (accountAssetSyncEnabled !== false) {
                         const owner = useUserStore.getState().user?.id;
                         const pending = Object.fromEntries(Object.entries(get().pending || {}).filter(([, p]) => owner && p.owner === owner));
-                        set({ pending, assets: [...get().assets.filter(a => pending[a.id]), ...remoteAssets.filter(a => !pending[a.id])] });
+                        set({ owner, pending, assets: [...get().assets.filter(a => pending[a.id]), ...remoteAssets.filter(a => !pending[a.id])] });
                     } else {
                         const localHasAssets = get().assets.length > 0;
                         if (!localHasAssets && remoteAssets.length) {
@@ -221,7 +316,8 @@ export const useAssetStore = create<AssetStore>()(
                 });
             },
             stopAccountAssetSync: () => {
-                activeAssetSyncToken = "";
+                activeAssetSyncToken = undefined;
+                accountAssetSyncEnabled = undefined;
                 if (syncTimer) window.clearTimeout(syncTimer);
                 syncTimer = null;
             },
@@ -230,9 +326,11 @@ export const useAssetStore = create<AssetStore>()(
                 const run = async () => {
                     if (useUserStore.getState().token !== ownerToken) return;
                     try {
-                        const { useCanvasStore } = await import("@/app/(user)/canvas/stores/use-canvas-store");
+                        const { useCanvasStore, collectOtherCanvasKeys } = await import("@/app/(user)/canvas/stores/use-canvas-store");
                         const { loadLocalAgentSkills, useAgentSkillStore } = await import("@/stores/use-agent-skill-store");
                         const keys = await pendingAssetKeys(ownerToken, !!storageKeys?.size);
+                        await collectOtherCanvasKeys(keys);
+                        await collectStoredAssetKeys(keys);
                         await Promise.all(["image_generation_logs", "video_generation_logs"].map(storeName =>
                             localforage.createInstance({ name: "infinite-canvas", storeName }).iterate(log => {
                                 collectImageStorageKeys(log, keys, storageKeys, undefined, true);
@@ -255,11 +353,20 @@ export const useAssetStore = create<AssetStore>()(
         {
             name: ASSET_STORE_KEY,
             storage: assetStorage,
-            onRehydrateStorage: () => () => hydrated(),
-            partialize: (state) => ({ assets: state.assets, pending: state.pending }) as StorageValue<AssetStore>["state"],
+            skipHydration: true,
+            partialize: (state) => ({ assets: state.assets, pending: state.pending, owner: state.owner }) as StorageValue<AssetStore>["state"],
         },
     ),
 );
+
+useUserStore.subscribe((next, prior) => {
+    if (next.token === prior.token && next.user?.id === prior.user?.id) return;
+    useAssetStore.getState().stopAccountAssetSync();
+    cacheReady = false;
+    lastPending = undefined;
+    useAssetStore.setState({ owner: undefined, pending: {}, assets: [] });
+    useAssetSession.setState({ owner: "", status: "idle" });
+});
 
 function serialAssetSync(token: string, run: () => Promise<void>) {
     const request = assetSync.then(() => {
@@ -273,23 +380,24 @@ function serialAssetSync(token: string, run: () => Promise<void>) {
 function saveAsset(id: string, asset?: Asset, patch?: Parameters<AssetStore["updateAsset"]>[1]) {
     const { token, user } = useUserStore.getState();
     const state = useAssetStore.getState();
-    const old = state.assets.find(a => a.id === id);
+    const local = state.assets;
+    const old = local.find(a => a.id === id);
     if (!old && !asset) return;
     const next = patch ? { ...old, ...patch, updatedAt: new Date().toISOString() } as Asset : asset;
     const edit = !!old && !!next && old.kind === next.kind && old.data === next.data &&
         old.coverUrl === next.coverUrl && old.metadata === next.metadata;
     const key = old && old.kind !== "text" && old.data.storageKey;
     const cleanup = key && (!next || next.kind === "text" || next.data.storageKey !== key) ? [key] : [];
-    const sync = token && user && (activeAssetSyncToken !== token || accountAssetSyncEnabled);
+    const sync = token && user && accountAssetSyncEnabled !== false;
     const pending = { ...state.pending };
     if (sync) {
         const prior = pending[id]?.owner === user.id ? pending[id] : undefined;
         pending[id] = { owner: user.id, change: nanoid(), edit: edit && (prior?.edit ?? true), cleanup: [...(prior?.cleanup || []), ...cleanup] };
     }
-    useAssetStore.setState({ pending, assets: !next ? state.assets.filter(a => a.id !== id)
-        : old ? state.assets.map(a => a.id === id ? next : a) : [next, ...state.assets] });
-    if (sync) scheduleAssetSync();
-    else if (cleanup.length) state.cleanupImages(undefined, new Map(cleanup.map(k => [k,k])), token);
+    useAssetStore.setState({ owner: user?.id || "", pending, assets: !next ? local.filter(a => a.id !== id)
+        : old ? local.map(a => a.id === id ? next : a) : [next, ...local] });
+    if (sync && cacheReady) scheduleAssetSync();
+    if (!sync && cleanup.length) state.cleanupImages(undefined, new Map(cleanup.map(k => [k,k])), token);
 }
 
 function scheduleAssetSync() {

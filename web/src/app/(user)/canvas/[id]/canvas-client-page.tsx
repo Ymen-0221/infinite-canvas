@@ -77,7 +77,7 @@ import { CanvasToolbar } from "../components/canvas-toolbar";
 import { AssetPickerModal, type AssetPickerTab } from "../components/asset-picker-modal";
 import { CanvasZoomControls } from "../components/canvas-zoom-controls";
 import { CANVAS_ASSET_DRAG_TYPE, CanvasSidePanel } from "../components/canvas-side-panel";
-import { DEFAULT_CANVAS_AGENT_PANEL, DEFAULT_CANVAS_SIDE_PANEL, refreshClipboardHistory, sameNodesExceptPosition, trackCanvasHistory, useCanvasStore } from "../stores/use-canvas-store";
+import { DEFAULT_CANVAS_AGENT_PANEL, DEFAULT_CANVAS_SIDE_PANEL, refreshClipboardHistory, sameNodesExceptPosition, trackCanvasHistory, canOpenProject, useCanvasStore } from "../stores/use-canvas-store";
 import { useCanvasUiStore } from "../stores/use-canvas-ui-store";
 import { assistantReferenceContentFromNode, buildAllCanvasResourceReferences, buildNodeMentionReferences, canvasResourceLabel, getConnectedConfigResourceNodes, getContextResourceNodes, isCanvasReferenceNode, setNodeReferenceOrder } from "../utils/canvas-resource-references";
 import { buildCanvasAgentContext } from "../agent/canvas-agent-context";
@@ -196,6 +196,7 @@ function createCanvasNode(type: CanvasNodeType, position: Position, metadata?: C
 
 export default function CanvasPage() {
     const params = useParams<{ id: string }>();
+    const owner = useUserStore(state => state.user?.id);
     const [mounted, setMounted] = useState(false);
 
     useEffect(() => {
@@ -204,7 +205,7 @@ export default function CanvasPage() {
 
     if (!mounted) return <CanvasRefreshShell />;
 
-    return <InfiniteCanvasPage key={params.id} projectId={params.id} />;
+    return <InfiniteCanvasPage key={JSON.stringify([owner, params.id])} projectId={params.id} />;
 }
 
 function CanvasRefreshShell() {
@@ -384,7 +385,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const addAsset = useAssetStore((state) => state.addAsset);
     const cleanupAssetImages = useAssetStore((state) => state.cleanupImages);
-    const hydrated = useCanvasStore((state) => state.hydrated);
+    const hydrated = useCanvasStore((state) => canOpenProject(state, projectId));
     const createProject = useCanvasStore((state) => state.createProject);
     const openProject = useCanvasStore((state) => state.openProject);
     const updateProject = useCanvasStore((state) => state.updateProject);

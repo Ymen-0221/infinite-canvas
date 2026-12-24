@@ -41,3 +41,7 @@ description: 业务接口统一响应结构与前端处理约定
 
 - `POST /api/admin/settings/channel-test` 测试 OpenAI 兼容图片模型时需要 `confirmImage: true`，每次请求一张图片。未确认时返回业务错误，不发送生图请求。
 - 同步生图成功后 `data.image` 为图片地址或图片数据 URI。聊天和原有专用协议继续返回字符串。前端仅在测试窗口展示预览。
+
+## 用户配置、图片历史与素材
+
+`GET /api/v1/user-config` 及模型和存储配置保存后的响应只包含可用的 `modelConfig`、`storageProvider` 和 `syncCapabilities`。图片历史和素材分别通过 `GET /api/v1/user-data/image-history` 和 `GET /api/v1/user-data/assets` 读取，配置响应不再附带 `imageHistory` 或 `assetData`。画布列表通过 `GET /api/v1/canvas/projects` 独立加载。

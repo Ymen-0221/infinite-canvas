@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { fetchAssetLibrary, type AssetLibraryItem } from "@/services/api/assets";
 import { fetchPromptCategories, fetchPrompts, type Prompt } from "@/services/api/prompts";
 import { getImagePreviewRevision, previewUrlFor, subscribeImagePreviews } from "@/services/image-storage";
-import { useAssetStore, type Asset } from "@/stores/use-asset-store";
+import { useAccountAssets, type Asset } from "@/stores/use-asset-store";
 import { useLocalPromptSourceStore, type LocalPromptSource } from "@/stores/use-local-prompt-source-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -315,7 +315,7 @@ function AssetSourceTab({ label, active, theme, onClick }: { label: string; acti
 }
 
 function MyAssetsTab({ theme, onAdd, onAssetDragStart, onAssetDragEnd }: { theme: CanvasTheme; onAdd: () => void; onAssetDragStart: (payload: InsertAssetPayload) => void; onAssetDragEnd: () => void }) {
-    const assets = useAssetStore((state) => state.assets);
+    const { assets, loading: loadingAssets, failed: assetsFailed, retry: retryAssets } = useAccountAssets();
     const [keyword, setKeyword] = useState("");
     const [type, setType] = useState("");
     const [category, setCategory] = useState("");
@@ -355,7 +355,8 @@ function MyAssetsTab({ theme, onAdd, onAssetDragStart, onAssetDragEnd }: { theme
                 </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-                {filtered.length ? <div className="grid grid-cols-2 gap-2 px-1 pt-1">{items.map((asset) => <AssetDragCard key={asset.id} asset={asset} theme={theme} onAssetDragStart={onAssetDragStart} onAssetDragEnd={onAssetDragEnd} />)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无素材" className="pt-16" />}
+                {assetsFailed ? <button type="button" className="py-2 text-sm underline" onClick={retryAssets}>素材同步失败，点击重试</button> : null}
+                {filtered.length ? <div className="grid grid-cols-2 gap-2 px-1 pt-1">{items.map((asset) => <AssetDragCard key={asset.id} asset={asset} theme={theme} onAssetDragStart={onAssetDragStart} onAssetDragEnd={onAssetDragEnd} />)}</div> : assetsFailed ? null : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loadingAssets ? "正在加载素材…" : "暂无素材"} className="pt-16" />}
                 {filtered.length > ASSET_PAGE_SIZE ? <Pagination className="!mt-3 flex justify-center" size="small" current={page} pageSize={ASSET_PAGE_SIZE} total={filtered.length} showSizeChanger={false} onChange={setPage} /> : null}
             </div>
         </>

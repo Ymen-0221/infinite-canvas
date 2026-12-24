@@ -613,12 +613,8 @@ export async function imageToDataUrl(image: { url?: string; dataUrl?: string; st
 }
 
 export async function deleteStoredImages(keys: Iterable<string>, ownerToken?: string, failed?: Set<string>, cache = { store, objectUrls }, cacheOnly = false) {
-    const { useAssetStore } = await import("@/stores/use-asset-store");
-    const assetKeys = new Set(
-        useAssetStore.getState().assets
-            .map((a) => (a.kind !== "text" ? a.data.storageKey : null))
-            .filter((k): k is string => Boolean(k))
-    );
+    const { collectStoredAssetKeys } = await import("@/stores/use-asset-store");
+    const assetKeys = await collectStoredAssetKeys();
     await Promise.all(
         Array.from(new Set(keys)).map(async (key) => {
             if (assetKeys.has(key) || (ownerToken !== undefined && useUserStore.getState().token !== ownerToken)) return;

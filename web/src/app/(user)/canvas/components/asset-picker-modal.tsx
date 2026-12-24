@@ -6,7 +6,7 @@ import { App, Button, Empty, Input, Modal, Pagination, Spin, Tabs, Tag } from "a
 import { ImagePlus, Plus, Search, Upload } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { useAssetStore, type Asset } from "@/stores/use-asset-store";
+import { useAccountAssets, useAssetStore, type Asset } from "@/stores/use-asset-store";
 import { fetchAssetLibrary, type AssetLibraryItem } from "@/services/api/assets";
 import { uploadAnonymousTemporaryFile } from "@/services/anonymous-storage";
 import { uploadAssetMediaFile } from "@/services/file-storage";
@@ -222,7 +222,7 @@ function PickerCard({ title, kind, cover, loading, onClick }: { title: string; k
 
 function MyAssetsTab({ onInsert }: { onInsert: (payload: InsertAssetPayload) => void }) {
     const { message } = App.useApp();
-    const assets = useAssetStore((state) => state.assets);
+    const { assets, loading: loadingAssets, failed: assetsFailed, retry: retryAssets } = useAccountAssets();
     const addAsset = useAssetStore((state) => state.addAsset);
     const [keyword, setKeyword] = useState("");
     const [kindFilter, setKindFilter] = useState("all");
@@ -387,14 +387,15 @@ function MyAssetsTab({ onInsert }: { onInsert: (payload: InsertAssetPayload) => 
             </div>
             <AssetFilters categories={categories} tags={tags} category={category} selectedTags={selectedTags} onCategoryChange={(value) => { setPage(1); setCategory(value); }} onTagsChange={(values) => { setPage(1); setSelectedTags(values); }} />
 
+            {assetsFailed ? <button type="button" className="py-2 text-sm underline" onClick={retryAssets}>素材同步失败，点击重试</button> : null}
             {visible.length ? (
                 <div className="grid grid-cols-4 gap-3">
                     {visible.map((asset) => (
                         <PickerCard key={asset.id} title={asset.title} kind={asset.kind} cover={asset.coverUrl || (asset.kind === "image" ? asset.data.dataUrl : "")} onClick={() => handleInsert(asset)} />
                     ))}
                 </div>
-            ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有素材" className="py-12" />
+            ) : assetsFailed ? null : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loadingAssets ? "正在加载素材…" : "没有素材"} className="py-12" />
             )}
 
             {filtered.length > PAGE_SIZE && (

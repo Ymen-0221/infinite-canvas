@@ -10,8 +10,6 @@ export type UserConfigPayload = {
         s3?: Partial<UserS3StorageProvider>;
         webdav?: Partial<UserWebDAVStorageProvider>;
     };
-    imageHistory?: unknown;
-    assetData?: unknown;
     syncCapabilities?: {
         userData?: boolean;
         workflows?: boolean;
@@ -27,11 +25,21 @@ export type StorageCapacityResult = {
     providerName: string;
 };
 
-export async function fetchUserConfig(token: string) {
-    return apiGet<UserConfigPayload>("/api/v1/user-config", undefined, token);
+// Share only concurrent reads. Never reuse settings across sessions or after a write.
+const configReads = new Map<string, Promise<UserConfigPayload>>();
+
+export function fetchUserConfig(token: string) {
+    const pending = configReads.get(token);
+    if (pending) return pending;
+    const request = apiGet<UserConfigPayload>("/api/v1/user-config", undefined, token).finally(() => {
+        if (configReads.get(token) === request) configReads.delete(token);
+    });
+    configReads.set(token, request);
+    return request;
 }
 
 export async function syncUserModelConfig(token: string, config: AiConfig, workflowChannels?: WorkflowChannelData[], channelTranslations?: ChannelTranslation[]) {
+    configReads.delete(token);
     return apiPost<UserConfigPayload>("/api/v1/user-config/model", { config: { ...config, ...(workflowChannels === undefined ? {} : { workflowChannels }), ...(channelTranslations === undefined ? {} : { channelTranslations }) } }, token);
 }
 
@@ -41,6 +49,7 @@ export type UserStorageProviders = {
 };
 
 export async function syncUserStorageProvider(token: string, provider: UserStorageProviders) {
+    configReads.delete(token);
     return apiPost<UserConfigPayload>("/api/v1/user-config/storage", {
         provider: {
             ...(provider.s3 ? { s3: toProviderPayload(provider.s3) } : {}),

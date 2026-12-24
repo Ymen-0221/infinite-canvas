@@ -8,7 +8,7 @@ import { saveAs } from "file-saver";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { formatBytes } from "@/lib/image-utils";
 import { cn } from "@/lib/utils";
-import { useAssetStore, type Asset, type AssetKind } from "@/stores/use-asset-store";
+import { useAccountAssets, useAssetStore, type Asset, type AssetKind } from "@/stores/use-asset-store";
 import { exportAssets, readAssetPackage } from "./asset-transfer";
 import { AssetFormModal } from "@/components/assets/asset-form-modal";
 
@@ -24,7 +24,7 @@ export default function AssetsPage() {
     const { message } = App.useApp();
     const copyText = useCopyText();
     const assetInputRef = useRef<HTMLInputElement>(null);
-    const assets = useAssetStore((state) => state.assets);
+    const { assets, loading: loadingAssets, failed: assetsFailed, retry: retryAssets } = useAccountAssets();
     const addAsset = useAssetStore((state) => state.addAsset);
     const removeAsset = useAssetStore((state) => state.removeAsset);
     const [keyword, setKeyword] = useState("");
@@ -225,13 +225,14 @@ export default function AssetsPage() {
                 </div>
 
                 <div className="mx-auto flex max-w-7xl flex-col gap-5">
+                    {assetsFailed ? <button type="button" className="py-2 text-sm underline" onClick={retryAssets}>素材同步失败，点击重试</button> : null}
                     <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                         {visibleAssets.map((asset) => (
                             <AssetCard key={asset.id} asset={asset} onOpen={() => setPreviewAsset(asset)} onEdit={() => openEdit(asset)} onCopy={copyAssetText} onDownload={downloadAsset} onDelete={() => setDeletingAsset(asset)} />
                         ))}
                     </div>
 
-                    {!visibleAssets.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有找到素材" className="py-20" /> : null}
+                    {!assetsFailed && !visibleAssets.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loadingAssets ? "正在加载素材…" : "没有找到素材"} className="py-20" /> : null}
 
                     <div className="flex justify-center">
                         <Pagination

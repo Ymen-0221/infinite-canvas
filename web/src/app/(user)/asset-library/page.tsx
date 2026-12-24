@@ -7,7 +7,7 @@ import { App, Button, Card, Drawer, Empty, Image, Input, Pagination, Spin, Tag, 
 import { useCopyText } from "@/hooks/use-copy-text";
 import { getProxyUrl } from "@/services/image-storage";
 import { cn } from "@/lib/utils";
-import { useAssetStore } from "@/stores/use-asset-store";
+import { useAccountAssets, useAssetStore } from "@/stores/use-asset-store";
 import { fetchAssetLibrary, type AssetLibraryItem } from "@/services/api/assets";
 
 const PAGE_SIZE = 12;
@@ -21,6 +21,7 @@ export default function AssetLibraryPage() {
     const [selectedTags, setSelectedTags] = useState<string[]>([]);
     const [page, setPage] = useState(1);
     const [selectedAsset, setSelectedAsset] = useState<AssetLibraryItem | null>(null);
+    const { loading: loadingAssets, failed: assetsFailed, retry: retryAssets } = useAccountAssets();
     const addAsset = useAssetStore((state) => state.addAsset);
 
     const query = useQuery({
@@ -47,6 +48,8 @@ export default function AssetLibraryPage() {
     };
 
     const saveToMyAssets = async (asset: AssetLibraryItem) => {
+        if (assetsFailed) { retryAssets(); return void message.info("正在重新加载我的素材"); }
+        if (loadingAssets) return void message.info("正在加载我的素材，请稍后再试");
         try {
             if (useAssetStore.getState().assets.some((item) => item.metadata?.source === "asset-library" && item.metadata.assetId === asset.id)) return void message.info("该素材已在我的素材中");
             if (asset.type === "image") {

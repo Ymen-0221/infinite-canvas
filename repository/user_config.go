@@ -21,7 +21,13 @@ func GetUserConfig(userID string, fields ...string) (model.UserConfig, bool, err
 	}
 
 	var config model.UserConfig
-	err = db.Select(fields).First(&config, "user_id = ?", userID).Error
+	// Assets are only needed by the dedicated asset read and merge paths.
+	if len(fields) == 0 {
+		db = db.Omit("AssetData")
+	} else {
+		db = db.Select(fields)
+	}
+	err = db.First(&config, "user_id = ?", userID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return model.UserConfig{}, false, nil
 	}

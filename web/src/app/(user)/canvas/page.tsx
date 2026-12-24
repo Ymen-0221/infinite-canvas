@@ -20,6 +20,9 @@ export default function CanvasPage() {
     const router = useRouter();
     const inputRef = useRef<HTMLInputElement>(null);
     const hydrated = useCanvasStore((state) => state.hydrated);
+    const loadFailed = useCanvasStore((state) => state.loadFailed);
+    const refreshing = useCanvasStore((state) => state.refreshing);
+    const retry = useCanvasStore((state) => state.retry);
     const projects = useCanvasStore((state) => state.projects);
     const createProject = useCanvasStore((state) => state.createProject);
     const importProject = useCanvasStore((state) => state.importProject);
@@ -89,6 +92,12 @@ export default function CanvasPage() {
                     </div>
                 </header>
 
+                {loadFailed ? (
+                    <div role="alert" className="flex items-center gap-3 text-sm">
+                        云端画布同步失败{projects.length ? "，已保留本地画布" : ""}
+                        <Button size="small" onClick={retry}>重新加载</Button>
+                    </div>
+                ) : refreshing && hydrated ? <p role="status" className="text-sm opacity-70">正在同步云端画布…</p> : null}
                 {!hydrated ? (
                     <section className="flex min-h-[360px] items-center justify-center border-y border-stone-200 text-sm text-stone-500 dark:border-stone-800">正在加载画布...</section>
                 ) : projects.length ? (
@@ -97,7 +106,7 @@ export default function CanvasPage() {
                             <CanvasProjectCard key={project.id} project={project} />
                         ))}
                     </div>
-                ) : (
+                ) : loadFailed ? null : (
                     <section className="flex min-h-[360px] flex-col items-center justify-center border-y border-stone-200 text-center dark:border-stone-800">
                         <h2 className="text-xl font-medium">还没有画布</h2>
                         <p className="mt-3 text-sm text-stone-500">新建一个画布后，就可以独立保存节点、连线和画布外观。</p>

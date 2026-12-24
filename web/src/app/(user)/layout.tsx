@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
 import { AnnouncementBanner } from "@/components/layout/announcement-banner";
@@ -11,12 +11,27 @@ import { useUserStore } from "@/stores/use-user-store";
 
 const protectedPrefixes = ["/asset-library"];
 
+// A failed settings request must not disable pending saves for the rest of the session.
+async function readSyncCapability(token: string) {
+    let delay = 1500;
+    while (token && useUserStore.getState().token === token) {
+        try {
+            return (await fetchUserConfig(token)).syncCapabilities?.userData === true;
+        } catch {
+            await new Promise(resolve => setTimeout(resolve, delay));
+            delay = Math.min(30000, delay * 2);
+        }
+    }
+    return false;
+}
+
 export default function UserLayout({ children }: { children: ReactNode }) {
     const pathname = usePathname();
     const router = useRouter();
     const user = useUserStore((state) => state.user);
     const isReady = useUserStore((state) => state.isReady);
-    const wasLoggedOutRef = useRef(false);
+    const token = useUserStore((state) => state.token);
+    const owner = user?.id || "";
     const isCanvasEditor = /^\/canvas\/[^/]+/.test(pathname);
     const isProtectedPage = protectedPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 
@@ -26,31 +41,15 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     }, [isProtectedPage, isReady, pathname, router, user]);
 
     useEffect(() => {
-        if (!isReady) return;
-        if (!user) {
-            wasLoggedOutRef.current = true;
-            return;
-        }
-        const syncCanvasAfterLogin = wasLoggedOutRef.current;
-        const token = useUserStore.getState().token;
-        if (!token) return;
-        wasLoggedOutRef.current = false;
-        fetchUserConfig(token).then(async (config) => {
-            const syncEnabled = config.syncCapabilities?.userData === true;
-            const { useCanvasStore } = await import("@/app/(user)/canvas/stores/use-canvas-store");
-            const canvasStore = useCanvasStore.getState();
-            canvasStore.setSyncEnabled(syncEnabled);
-            if (
-                syncCanvasAfterLogin &&
-                syncEnabled &&
-                canvasStore.hydrated
-            ) {
-                void canvasStore.syncWithRemote(token, true);
-            }
-            const { useAssetStore } = await import("@/stores/use-asset-store");
-            void useAssetStore.getState().hydrateAccountAssets(token, syncEnabled);
-        }).catch(() => { });
-    }, [isReady, user]);
+        if (!isReady || (!!token !== !!owner)) return;
+        const sync = readSyncCapability(token);
+        void import("@/app/(user)/canvas/stores/use-canvas-store").then(({ startCanvasSession }) =>
+            startCanvasSession(token, owner, sync)
+        );
+        void import("@/stores/use-asset-store").then(({ connectAssetSync }) =>
+            connectAssetSync(token, owner, sync)
+        );
+    }, [isReady, owner, token]);
 
     return (
         <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">

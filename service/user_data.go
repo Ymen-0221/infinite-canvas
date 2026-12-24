@@ -13,8 +13,6 @@ import (
 type UserConfigPayload struct {
 	ModelConfig      json.RawMessage       `json:"modelConfig,omitempty"`
 	StorageProvider  *UserStorageProviders `json:"storageProvider,omitempty"`
-	ImageHistory     json.RawMessage       `json:"imageHistory,omitempty"`
-	AssetData        json.RawMessage       `json:"assetData,omitempty"`
 	SyncCapabilities map[string]bool       `json:"syncCapabilities,omitempty"`
 }
 
@@ -69,7 +67,7 @@ func SelectUserLocalModelChannelForModel(userID string, modelName string, channe
 	if channelID == "" {
 		return model.ModelChannel{}, errors.New("缺少模型渠道")
 	}
-	config, ok, err := repository.GetUserConfig(userID)
+	config, ok, err := repository.GetUserConfig(userID, "model_config")
 	if err != nil {
 		return model.ModelChannel{}, err
 	}
@@ -148,7 +146,7 @@ func CurrentUserConfig(ctx context.Context) (UserConfigPayload, error) {
 	if !ok || user.ID == "" {
 		return UserConfigPayload{}, errors.New("请先登录")
 	}
-	config, ok, err := repository.GetUserConfig(user.ID)
+	config, ok, err := repository.GetUserConfig(user.ID, "model_config", "storage_provider")
 	if err != nil {
 		return UserConfigPayload{}, err
 	}
@@ -181,12 +179,6 @@ func CurrentUserConfig(ctx context.Context) (UserConfigPayload, error) {
 		if providers.S3 != nil || providers.WebDAV != nil {
 			result.StorageProvider = &providers
 		}
-	}
-	if strings.TrimSpace(config.ImageHistory) != "" {
-		result.ImageHistory = json.RawMessage(config.ImageHistory)
-	}
-	if strings.TrimSpace(config.AssetData) != "" {
-		result.AssetData = json.RawMessage(config.AssetData)
 	}
 	return result, nil
 }
@@ -238,7 +230,7 @@ func SaveCurrentUserModelConfig(ctx context.Context, raw json.RawMessage) (UserC
 }
 
 func CurrentUserImageHistory(ctx context.Context) (json.RawMessage, error) {
-	config, err := currentUserConfig(ctx)
+	config, err := currentUserConfig(ctx, "image_history")
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +251,7 @@ func SaveCurrentUserImageHistory(ctx context.Context, raw json.RawMessage) (json
 }
 
 func CurrentUserAssetData(ctx context.Context) (json.RawMessage, error) {
-	config, err := currentUserConfig(ctx)
+	config, err := currentUserConfig(ctx, "asset_data")
 	if err != nil {
 		return nil, err
 	}
@@ -277,12 +269,12 @@ func SaveCurrentUserAssetData(ctx context.Context, raw json.RawMessage) (json.Ra
 	return data, err
 }
 
-func currentUserConfig(ctx context.Context) (model.UserConfig, error) {
+func currentUserConfig(ctx context.Context, field string) (model.UserConfig, error) {
 	user, ok := UserFromContext(ctx)
 	if !ok || user.ID == "" {
 		return model.UserConfig{}, errors.New("请先登录")
 	}
-	config, _, err := repository.GetUserConfig(user.ID)
+	config, _, err := repository.GetUserConfig(user.ID, field)
 	if err != nil {
 		return model.UserConfig{}, err
 	}
