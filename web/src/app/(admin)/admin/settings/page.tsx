@@ -377,7 +377,7 @@ export default function AdminSettingsPage() {
     };
 
     const testChannel = testChannelIndex === null ? null : normalizeChannel(channels[testChannelIndex]);
-    const isImageTest = (name: string) => Boolean(testChannel && (testChannel.protocol === "openai" || testChannel.protocol === "88api")
+    const isImageTest = (name: string) => Boolean(testChannel && ["openai", "88api"].includes(testChannel.protocol)
         && modelMatchesCapability(name, "image", testChannel.protocol, testChannel.modelCapabilities));
 
     const runModelTests = async (models: string[]) => {

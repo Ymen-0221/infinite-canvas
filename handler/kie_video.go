@@ -444,40 +444,6 @@ func setKIEAspectInput(input map[string]any, modelName string, value any) {
 	input["aspect_ratio"] = normalized
 }
 
-func normalizeKIEAspectRatio(value string) string {
-	value = strings.ReplaceAll(strings.TrimSpace(strings.ToLower(value)), " ", "")
-
-	switch value {
-	case "", "auto", "adaptive":
-		return value
-	case "landscape":
-		return "16:9"
-	case "portrait":
-		return "9:16"
-	case "square", "square_hd":
-		return "1:1"
-	case "landscape_16_9":
-		return "16:9"
-	case "portrait_16_9":
-		return "9:16"
-	case "landscape_4_3":
-		return "4:3"
-	case "portrait_4_3":
-		return "3:4"
-	case "1280x720", "1920x1080", "1024x576", "720x405":
-		return "16:9"
-	case "720x1280", "1080x1920", "576x1024", "405x720":
-		return "9:16"
-	case "1024x1024", "1080x1080", "960x960":
-		return "1:1"
-	default:
-		if ratio, ok := normalizeKIEAspectPair(value); ok {
-			return ratio
-		}
-		return value
-	}
-}
-
 func isKIEKlingMotionControlModel(modelName string) bool {
 	switch strings.ToLower(strings.TrimSpace(modelName)) {
 	case "kling-2.6/motion-control", "kling-3.0/motion-control":
@@ -1362,43 +1328,6 @@ func hasKIEImageInput(payload map[string]any) bool {
 	return false
 }
 
-func isEmptyValue(value any) bool {
-	if value == nil {
-		return true
-	}
-
-	switch v := value.(type) {
-	case string:
-		return strings.TrimSpace(v) == ""
-	case []any:
-		return len(v) == 0
-	case []string:
-		return len(v) == 0
-	default:
-		return false
-	}
-}
-
-func boolLike(value any) bool {
-	switch v := value.(type) {
-	case bool:
-		return v
-	case string:
-		switch strings.ToLower(strings.TrimSpace(v)) {
-		case "1", "true", "yes", "on":
-			return true
-		default:
-			return false
-		}
-	case float64:
-		return v != 0
-	case int:
-		return v != 0
-	default:
-		return false
-	}
-}
-
 func copyKIEVideoResponse(w http.ResponseWriter, response *http.Response, request *http.Request, channel model.ModelChannel, logContext aiLogContext, onFailure func()) bool {
 	if !isKIEChannel(channel, logContext.Model) {
 		return false
@@ -1680,42 +1609,4 @@ func decodeKIEResultJSON(value any) map[string]any {
 		return v
 	}
 	return nil
-}
-
-func readStringSlice(value any) []string {
-	switch v := value.(type) {
-	case []string:
-		return v
-	case []any:
-		result := make([]string, 0, len(v))
-		for _, item := range v {
-			s := strings.TrimSpace(toStringSafe(item))
-			if s != "" {
-				result = append(result, s)
-			}
-		}
-		return result
-	default:
-		return nil
-	}
-}
-
-func toStringSafe(value any) string {
-	if value == nil {
-		return ""
-	}
-
-	switch v := value.(type) {
-	case string:
-		return v
-	default:
-		b, err := json.Marshal(v)
-		if err != nil {
-			return ""
-		}
-		s := strings.TrimSpace(string(b))
-		s = strings.TrimPrefix(s, "\"")
-		s = strings.TrimSuffix(s, "\"")
-		return s
-	}
 }

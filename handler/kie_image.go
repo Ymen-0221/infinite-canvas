@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
+
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -65,7 +65,7 @@ func uploadKIEReferenceFile(channel model.ModelChannel, header *multipart.FileHe
 	writer := multipart.NewWriter(&requestBody)
 	filename := normalizeKIEReferenceFilename(header.Filename, contentType)
 	partHeader := textproto.MIMEHeader{}
-	partHeader.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, escapeKIEFormFilename(filename)))
+	partHeader.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, escapeFormFilename(filename)))
 	partHeader.Set("Content-Type", contentType)
 	part, err := writer.CreatePart(partHeader)
 	if err != nil {
@@ -152,11 +152,6 @@ func normalizeKIEReferenceFilename(filename string, contentType string) string {
 	default:
 		return filename
 	}
-}
-
-func escapeKIEFormFilename(filename string) string {
-	filename = strings.ReplaceAll(filename, "\\", "\\\\")
-	return strings.ReplaceAll(filename, `"`, `\"`)
 }
 
 func readKIEFormFileBytes(header *multipart.FileHeader) ([]byte, string) {
@@ -686,11 +681,11 @@ func normalizeKIEAspectValue(value string, aspectKind string) string {
 	if aspectKind == "image_size_named" {
 		return normalizeKIEImageSizeName(value)
 	}
-	return normalizeKIEAspectRatio(value)
+	return normalizeAspectRatio(value)
 }
 
 func normalizeKIEImageSizeName(value string) string {
-	ratio := normalizeKIEAspectRatio(value)
+	ratio := normalizeAspectRatio(value)
 	switch ratio {
 	case "", "auto":
 		return ratio
@@ -707,88 +702,6 @@ func normalizeKIEImageSizeName(value string) string {
 	default:
 		return ratio
 	}
-}
-
-func normalizeKIEAspectPair(value string) (string, bool) {
-	var parts []string
-	switch {
-	case strings.Contains(value, "x"):
-		parts = strings.Split(value, "x")
-	case strings.Contains(value, "*"):
-		parts = strings.Split(value, "*")
-	case strings.Contains(value, ":"):
-		parts = strings.Split(value, ":")
-	default:
-		return "", false
-	}
-
-	if len(parts) != 2 {
-		return "", false
-	}
-
-	width, err := strconv.Atoi(parts[0])
-	if err != nil || width <= 0 {
-		return "", false
-	}
-	height, err := strconv.Atoi(parts[1])
-	if err != nil || height <= 0 {
-		return "", false
-	}
-
-	if ratio, ok := nearestKIEAspectRatio(width, height); ok {
-		return ratio, true
-	}
-
-	divisor := gcdInt(width, height)
-	return strconv.Itoa(width/divisor) + ":" + strconv.Itoa(height/divisor), true
-}
-
-func nearestKIEAspectRatio(width, height int) (string, bool) {
-	value := float64(width) / float64(height)
-	options := []struct {
-		name  string
-		ratio float64
-	}{
-		{"1:1", 1.0},
-		{"1:4", 1.0 / 4.0},
-		{"16:9", 16.0 / 9.0},
-		{"1:8", 1.0 / 8.0},
-		{"21:9", 21.0 / 9.0},
-		{"2:3", 2.0 / 3.0},
-		{"3:2", 3.0 / 2.0},
-		{"3:4", 3.0 / 4.0},
-		{"4:1", 4.0},
-		{"4:3", 4.0 / 3.0},
-		{"4:5", 4.0 / 5.0},
-		{"5:4", 5.0 / 4.0},
-		{"8:1", 8.0},
-		{"9:16", 9.0 / 16.0},
-	}
-
-	bestName := ""
-	bestDiff := math.MaxFloat64
-	for _, option := range options {
-		diff := math.Abs(value-option.ratio) / option.ratio
-		if diff < bestDiff {
-			bestDiff = diff
-			bestName = option.name
-		}
-	}
-
-	if bestDiff <= 0.04 {
-		return bestName, true
-	}
-	return "", false
-}
-
-func gcdInt(a, b int) int {
-	for b != 0 {
-		a, b = b, a%b
-	}
-	if a < 0 {
-		return -a
-	}
-	return a
 }
 
 func setKIEResolutionInput(input map[string]any, modelName string, value any) {
@@ -825,7 +738,7 @@ func setKIEQualityResolutionInput(input map[string]any, modelName string, value 
 	if _, exists := input["image_resolution"]; exists {
 		return
 	}
-	resolution := normalizeKIEQualityResolution(toStringSafe(value))
+	resolution := normalizeQualityResolution(toStringSafe(value))
 	if resolution == "" {
 		return
 	}
@@ -874,19 +787,6 @@ func normalizeKIEResolutionValue(value string, resolutionKind string) string {
 		return normalizeKIEImageResolution(value)
 	}
 	return normalizeKIEResolution(value)
-}
-
-func normalizeKIEQualityResolution(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "low", "standard", "1k":
-		return "1K"
-	case "medium", "hd", "2k":
-		return "2K"
-	case "high", "4k":
-		return "4K"
-	default:
-		return ""
-	}
 }
 
 func normalizeKIESizeResolution(value string) string {

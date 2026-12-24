@@ -1,13 +1,13 @@
 package repository
 
 import (
-	"errors"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-	"gorm.io/gorm/logger"
+	"cmp"
 	"strings"
 
 	"github.com/tigerowo/infinite-canvas/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 )
 
 func ListVideoGenerationLogs(userID string, limit int) ([]model.VideoGenerationLog, error) {
@@ -34,35 +34,9 @@ func HasAnyVideoGenerationLog(userID string) (bool, error) {
 }
 
 func UpsertVideoGenerationLogs(userID string, logs []model.VideoGenerationLog) error {
-	db, err := DB()
-	if err != nil {
-		return err
-	}
-	for _, log := range logs {
-		log.UserID = userID
-		if strings.TrimSpace(log.ID) == "" || isDeletedVideoGenerationLog(userID, log) {
-			continue
-		}
-		var existing model.VideoGenerationLog
-		found := false
-		if err := db.Where("user_id = ? AND id = ?", userID, log.ID).First(&existing).Error; err == nil {
-			found = true
-		} else if log.TaskID != "" {
-			if err := db.Where("user_id = ? AND deleted_at = ? AND task_id = ?", userID, "", log.TaskID).First(&existing).Error; err == nil {
-				found = true
-			}
-		}
-		if !found && log.VideoID != "" {
-			if err := db.Where("user_id = ? AND deleted_at = ? AND video_id = ?", userID, "", log.VideoID).First(&existing).Error; err == nil {
-				found = true
-			}
-		}
-		if found {
-			log.ID = existing.ID
-			log.UserID = userID
-			log.DeletedAt = ""
-		}
-		if err := db.Save(&log).Error; err != nil {
+	for _, item := range logs {
+		item.UserID = userID
+		if err := saveMediaLog(&item, "video", userID, &item.ID, item.TaskID, item.VideoID, item.PayloadJSON); err != nil {
 			return err
 		}
 	}
@@ -70,38 +44,11 @@ func UpsertVideoGenerationLogs(userID string, logs []model.VideoGenerationLog) e
 }
 
 func SoftDeleteVideoGenerationLog(userID string, id string, deletedAt string) error {
-	db, err := DB()
-	if err != nil {
-		return err
-	}
-	var log model.VideoGenerationLog
-	err = db.Where("user_id = ? AND (id = ? OR task_id = ? OR video_id = ?)", userID, id, id, id).First(&log).Error
-	if err != nil {
-		return nil
-	}
-	return db.Model(&log).Updates(map[string]any{
-		"deleted_at":   deletedAt,
-		"updated_at":   deletedAt,
-		"payload_json": "",
-	}).Error
+	return dropMediaLogs(&model.VideoGenerationLog{}, "video", userID, []string{id}, deletedAt, true)
 }
 
-func SoftDeleteVideoGenerationLogs(userID string, ids []string, deletedAt string) error {
-	db, err := DB()
-	if err != nil {
-		return err
-	}
-	keys := generationLogIdentityValues(ids...)
-	if len(keys) == 0 {
-		return nil
-	}
-	return db.Model(&model.VideoGenerationLog{}).
-		Where("user_id = ? AND (id IN ? OR task_id IN ? OR video_id IN ?)", userID, keys, keys, keys).
-		Updates(map[string]any{
-			"deleted_at":   deletedAt,
-			"updated_at":   deletedAt,
-			"payload_json": "",
-		}).Error
+func SoftDeleteVideoGenerationLogs(userID string, ids []string, deletedAt string, inputs *model.CanvasMedia) error {
+	return dropMediaLogs(&model.VideoGenerationLog{}, "video", userID, uniqueTrimmedValues(ids...), deletedAt, false, inputs)
 }
 
 func CleanupDeletedVideoGenerationLogs(before string) error {
@@ -181,45 +128,9 @@ func CompactImageGenerationLog(log model.ImageGenerationLog, original string) er
 }
 
 func UpsertImageGenerationLogs(userID string, logs []model.ImageGenerationLog) error {
-	db, err := DB()
-	if err != nil {
-		return err
-	}
-	for _, log := range logs {
-		if strings.TrimSpace(log.ID) == "" {
-			continue
-		}
-		log.UserID = userID
-		err = db.Session(&gorm.Session{Logger: logger.Discard}).Transaction(func(tx *gorm.DB) error {
-			keys := generationLogIdentityValues(log.ID, log.TaskID, log.ImageID)
-			var count int64
-			if err := tx.Model(&model.ImageGenerationLog{}).Where("user_id = ? AND deleted_at <> ? AND (id IN ? OR task_id IN ? OR image_id IN ?)", userID, "", keys, keys, keys).Count(&count).Error; err != nil || count > 0 {
-				return err
-			}
-			for _, lookup := range []struct{ column, value string }{{"id", log.ID}, {"task_id", log.TaskID}, {"image_id", log.ImageID}} {
-				if lookup.value == "" {
-					continue
-				}
-				var existing model.ImageGenerationLog
-				err := tx.Select("id").Where("user_id = ? AND deleted_at = ? AND "+lookup.column+" = ?", userID, "", lookup.value).Take(&existing).Error
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					continue
-				}
-				if err != nil {
-					return err
-				}
-				log.ID = existing.ID
-				if err := tx.Model(&model.ImageGenerationLog{}).Where("user_id = ? AND id = ? AND deleted_at = ?", userID, log.ID, "").Select("*").Updates(&log).Error; err != nil {
-					return err
-				}
-				return storeHistoryImages(tx, log)
-			}
-			if err := tx.Create(&log).Error; err != nil {
-				return err
-			}
-			return storeHistoryImages(tx, log)
-		})
-		if err != nil {
+	for _, item := range logs {
+		item.UserID = userID
+		if err := saveMediaLog(&item, "image", userID, &item.ID, item.TaskID, item.ImageID, item.PayloadJSON); err != nil {
 			return err
 		}
 	}
@@ -227,28 +138,98 @@ func UpsertImageGenerationLogs(userID string, logs []model.ImageGenerationLog) e
 }
 
 func SoftDeleteImageGenerationLog(userID string, id string, deletedAt string) error {
-	return SoftDeleteImageGenerationLogs(userID, []string{id}, deletedAt)
+	return dropMediaLogs(&model.ImageGenerationLog{}, "image", userID, []string{id}, deletedAt, true)
 }
 
-func SoftDeleteImageGenerationLogs(userID string, ids []string, deletedAt string) error {
-	db, err := DB()
-	if err != nil {
-		return err
+func SoftDeleteImageGenerationLogs(userID string, ids []string, deletedAt string, inputs *model.CanvasMedia) error {
+	return dropMediaLogs(&model.ImageGenerationLog{}, "image", userID, uniqueTrimmedValues(ids...), deletedAt, false, inputs)
+}
+
+// 查重和引用更新在同一事务完成，防止并发保存恢复已删除的记录。
+func saveMediaLog(row any, kind, owner string, id *string, task, media, payload string) error {
+	if strings.TrimSpace(*id) == "" {
+		return nil
 	}
-	keys := generationLogIdentityValues(ids...)
+	keys := uniqueTrimmedValues(*id, task, media)
+	return mediaTx(owner, func(tx *gorm.DB, refs map[string]string) error {
+		if kind == "image" {
+			tx = tx.Session(&gorm.Session{Logger: logger.Discard})
+		}
+		var matches []struct{ ID, TaskID, MediaID, DeletedAt string }
+		err := tx.Model(row).Clauses(storageLock).Select("id, task_id, "+kind+"_id AS media_id, deleted_at").
+			Where("user_id = ? AND (id IN ? OR task_id IN ? OR "+kind+"_id IN ?)", owner, keys, keys, keys).
+			Order("id").Find(&matches).Error
+		if err != nil {
+			return err
+		}
+		var byID, byTask, byMedia string
+		for _, m := range matches {
+			if m.DeletedAt != "" {
+				return nil
+			}
+			if m.ID == *id {
+				byID = m.ID
+			}
+			if task != "" && m.TaskID == task && byTask == "" {
+				byTask = m.ID
+			}
+			if media != "" && m.MediaID == media && byMedia == "" {
+				byMedia = m.ID
+			}
+		}
+		existing := cmp.Or(byID, byTask, byMedia)
+		*id = cmp.Or(existing, *id)
+		refs[kind+":"+*id] = payload
+		if existing == "" {
+			err = tx.Create(row).Error
+		} else {
+			err = tx.Model(row).Where("user_id = ? AND deleted_at = ?", owner, "").Select("*").Updates(row).Error
+		}
+		if err != nil {
+			return err
+		}
+		if log, ok := row.(*model.ImageGenerationLog); ok {
+			return storeHistoryImages(tx, *log)
+		}
+		return nil
+	})
+}
+
+func dropMediaLogs(row any, kind, owner string, keys []string, at string, single bool, media ...*model.CanvasMedia) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
-		var logIDs []string
-		if err := tx.Model(&model.ImageGenerationLog{}).Where("user_id = ? AND (id IN ? OR task_id IN ? OR image_id IN ?)", userID, keys, keys, keys).Pluck("id", &logIDs).Error; err != nil || len(logIDs) == 0 {
+	if len(media) > 0 && media[0] == nil {
+		media = nil
+	}
+	return mediaTx(owner, func(tx *gorm.DB, refs map[string]string) error {
+		var ids []string
+		q := tx.Model(row).Clauses(storageLock).
+			Where("user_id = ? AND (id IN ? OR task_id IN ? OR "+kind+"_id IN ?)", owner, keys, keys, keys)
+		if single {
+			q = q.Limit(1)
+		}
+		if err := q.Order("id").Pluck("id", &ids).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("user_id = ? AND log_id IN ?", userID, logIDs).Delete(&model.ImageGenerationAsset{}).Error; err != nil {
-			return err
+		if len(ids) == 0 {
+			return nil
 		}
-		return tx.Model(&model.ImageGenerationLog{}).Where("user_id = ? AND id IN ?", userID, logIDs).Updates(map[string]any{"deleted_at": deletedAt, "updated_at": deletedAt, "payload_json": ""}).Error
-	})
+		if kind == "image" {
+			if err := tx.Where("user_id = ? AND log_id IN ?", owner, ids).Delete(&model.ImageGenerationAsset{}).Error; err != nil {
+				return err
+			}
+		}
+		if len(media) > 0 {
+			refs["undo:"+owner+":"+media[0].Session] = ""
+		}
+		for _, id := range ids {
+			refs[kind+":"+id] = ""
+		}
+		return tx.Model(row).Where("user_id = ? AND id IN ?", owner, ids).Updates(map[string]any{
+			"deleted_at": at, "updated_at": at, "payload_json": "",
+		}).Error
+	}, media...)
 }
 
 func CleanupDeletedImageGenerationLogs(before string) error {
@@ -257,33 +238,4 @@ func CleanupDeletedImageGenerationLogs(before string) error {
 		return err
 	}
 	return db.Where("deleted_at <> ? AND deleted_at < ?", "", before).Delete(&model.ImageGenerationLog{}).Error
-}
-
-func isDeletedVideoGenerationLog(userID string, log model.VideoGenerationLog) bool {
-	db, err := DB()
-	if err != nil {
-		return false
-	}
-	keys := generationLogIdentityValues(log.ID, log.TaskID, log.VideoID)
-	if len(keys) == 0 {
-		return false
-	}
-	var count int64
-	_ = db.Model(&model.VideoGenerationLog{}).
-		Where("user_id = ? AND deleted_at <> ? AND (id IN ? OR task_id IN ? OR video_id IN ?)", userID, "", keys, keys, keys).
-		Count(&count).Error
-	return count > 0
-}
-
-func generationLogIdentityValues(values ...string) []string {
-	result := make([]string, 0, len(values))
-	seen := map[string]bool{}
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value != "" && !seen[value] {
-			result = append(result, value)
-			seen[value] = true
-		}
-	}
-	return result
 }

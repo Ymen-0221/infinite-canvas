@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/tigerowo/infinite-canvas/model"
@@ -95,7 +97,7 @@ var builtinAIProtocols = []aiProtocolAdapter{
 			}
 			return path, true
 		},
-		prepare: prepareAutoDLRequest,
+		prepare:      prepareAutoDLRequest,
 		copyResponse: copyAutoDLResponse,
 		videoResponse: func(payload []byte, _ *http.Request, channel model.ModelChannel, _ string, _ bool) ([]byte, bool) {
 			if !service.IsAutoDLChannel(channel) {
@@ -199,7 +201,7 @@ var builtinAIProtocols = []aiProtocolAdapter{
 			}
 			return path, true
 		},
-		prepare:      prepareMiniMaxTTSRequest,
+		prepare: prepareMiniMaxTTSRequest,
 		copyResponse: func(w http.ResponseWriter, response *http.Response, request *http.Request, channel model.ModelChannel, logContext aiLogContext, onFailure func()) bool {
 			if (logContext.Endpoint == "/images/generations" || logContext.Endpoint == "/images/edits") && service.IsMiniMaxMetasoImageChannel(channel, logContext.Model) {
 				copyMetasoImageResponse(w, response, request, channel, logContext, onFailure)
@@ -522,4 +524,213 @@ func allAIProtocolImageResults(modelName string) bool {
 		}
 	}
 	return false
+}
+
+func toStringSafe(value any) string {
+	if value == nil {
+		return ""
+	}
+
+	switch v := value.(type) {
+	case string:
+		return v
+	default:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return ""
+		}
+		s := strings.TrimSpace(string(b))
+		s = strings.TrimPrefix(s, "\"")
+		s = strings.TrimSuffix(s, "\"")
+		return s
+	}
+}
+
+func boolLike(value any) bool {
+	switch v := value.(type) {
+	case bool:
+		return v
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "1", "true", "yes", "on":
+			return true
+		default:
+			return false
+		}
+	case float64:
+		return v != 0
+	case int:
+		return v != 0
+	default:
+		return false
+	}
+}
+
+func isEmptyValue(value any) bool {
+	if value == nil {
+		return true
+	}
+
+	switch v := value.(type) {
+	case string:
+		return strings.TrimSpace(v) == ""
+	case []any:
+		return len(v) == 0
+	case []string:
+		return len(v) == 0
+	default:
+		return false
+	}
+}
+
+func escapeFormFilename(filename string) string {
+	filename = strings.ReplaceAll(filename, "\\", "\\\\")
+	return strings.ReplaceAll(filename, `"`, `\"`)
+}
+
+func readStringSlice(value any) []string {
+	switch v := value.(type) {
+	case []string:
+		return v
+	case []any:
+		result := make([]string, 0, len(v))
+		for _, item := range v {
+			s := strings.TrimSpace(toStringSafe(item))
+			if s != "" {
+				result = append(result, s)
+			}
+		}
+		return result
+	default:
+		return nil
+	}
+}
+
+func normalizeQualityResolution(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "low", "standard", "1k":
+		return "1K"
+	case "medium", "hd", "2k":
+		return "2K"
+	case "high", "4k":
+		return "4K"
+	default:
+		return ""
+	}
+}
+
+func nearestAspectRatio(width, height int) (string, bool) {
+	value := float64(width) / float64(height)
+	options := []struct {
+		name  string
+		ratio float64
+	}{
+		{"1:1", 1.0},
+		{"1:4", 1.0 / 4.0},
+		{"16:9", 16.0 / 9.0},
+		{"1:8", 1.0 / 8.0},
+		{"21:9", 21.0 / 9.0},
+		{"2:3", 2.0 / 3.0},
+		{"3:2", 3.0 / 2.0},
+		{"3:4", 3.0 / 4.0},
+		{"4:1", 4.0},
+		{"4:3", 4.0 / 3.0},
+		{"4:5", 4.0 / 5.0},
+		{"5:4", 5.0 / 4.0},
+		{"8:1", 8.0},
+		{"9:16", 9.0 / 16.0},
+	}
+
+	bestName := ""
+	bestDiff := math.MaxFloat64
+	for _, option := range options {
+		diff := math.Abs(value-option.ratio) / option.ratio
+		if diff < bestDiff {
+			bestDiff = diff
+			bestName = option.name
+		}
+	}
+
+	if bestDiff <= 0.04 {
+		return bestName, true
+	}
+	return "", false
+}
+
+func normalizeAspectRatio(value string) string {
+	value = strings.ReplaceAll(strings.TrimSpace(strings.ToLower(value)), " ", "")
+
+	switch value {
+	case "", "auto", "adaptive":
+		return value
+	case "landscape":
+		return "16:9"
+	case "portrait":
+		return "9:16"
+	case "square", "square_hd":
+		return "1:1"
+	case "landscape_16_9":
+		return "16:9"
+	case "portrait_16_9":
+		return "9:16"
+	case "landscape_4_3":
+		return "4:3"
+	case "portrait_4_3":
+		return "3:4"
+	case "1280x720", "1920x1080", "1024x576", "720x405":
+		return "16:9"
+	case "720x1280", "1080x1920", "576x1024", "405x720":
+		return "9:16"
+	case "1024x1024", "1080x1080", "960x960":
+		return "1:1"
+	default:
+		if ratio, ok := normalizeAspectPair(value); ok {
+			return ratio
+		}
+		return value
+	}
+}
+
+func normalizeAspectPair(value string) (string, bool) {
+	var parts []string
+	switch {
+	case strings.Contains(value, "x"):
+		parts = strings.Split(value, "x")
+	case strings.Contains(value, "*"):
+		parts = strings.Split(value, "*")
+	case strings.Contains(value, ":"):
+		parts = strings.Split(value, ":")
+	default:
+		return "", false
+	}
+
+	if len(parts) != 2 {
+		return "", false
+	}
+
+	width, err := strconv.Atoi(parts[0])
+	if err != nil || width <= 0 {
+		return "", false
+	}
+	height, err := strconv.Atoi(parts[1])
+	if err != nil || height <= 0 {
+		return "", false
+	}
+
+	if ratio, ok := nearestAspectRatio(width, height); ok {
+		return ratio, true
+	}
+
+	divisor := gcdInt(width, height)
+	return strconv.Itoa(width/divisor) + ":" + strconv.Itoa(height/divisor), true
+}
+
+func gcdInt(a, b int) int {
+	for b != 0 {
+		a, b = b, a%b
+	}
+	if a < 0 {
+		return -a
+	}
+	return a
 }

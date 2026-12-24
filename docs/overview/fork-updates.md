@@ -31,10 +31,11 @@ description: 同步上游版本时识别并保留所有尚未被上游包含的�
 
 | 定制改动 | 主要位置 | 回归检查 |
 | --- | --- | --- |
-| 生图历史加载与原图存储 | `service/image_history_assets.go`、`repository/generation_log.go`、`generation-logs` 接口、`image` 工作台和工作流缓存 | 备份含原图表的整个数据库。用副本检验原图字节一致、历史列表无重复内嵌结果、账号隔离、删除、缩略图、按需原图、预览及重绘。模拟慢网、失败重试与任务恢复。回退到不支持原图表的版本前，先将图片引用还原为内嵌数据。 |
+| KIE 渠道兼容 | `handler/kie_*.go`、模型协议注册、`service/settings.go`、`web/src/lib/model-channel.ts`、前端协议适配器及画布、视频工作台 | 上游 `42866f18` 移除了该协议，定制版保留已保存渠道的模型发现、请求转换、任务轮询和 Kling 专用设置。检查 KIE 与其他渠道同名模型的选择、分层图片和视频任务，并回归上游 APIMart Kling 4.5 时长与首尾帧设置。 |
+| 生图历史加载与原图存储 | `service/image_history_assets.go`、`repository/generation_log.go`、`generation-logs` 接口、`image` 工作台和工作流缓存 | 备份含原图表的整个数据库。用副本检验原图字节一致、历史列表无重复内嵌结果、账号隔离、删除、缩略图、按需原图、预览及重绘。模拟慢网、失败重试与任务恢复。确保存储引用和原图写入使用同一事务，删除时保留其他记录或工作台仍在使用的云文件。回退到不支持原图表的版本前，先将图片引用还原为内嵌数据。 |
 | 顶部广告管理 | `model/setting.go`、`service/announcements.go`、`admin/announcements`、顶部广告组件 | 隔离环境检查原有四条广告、文字和链接编辑、单条显隐、总开关、排序、恢复默认与空列表。关闭后访客接口为空，重新开启保留配置及访客关闭记忆。 |
 | 首页轮播图管理 | `service/home_banners.go`、`handler/home_banners.go`、`admin/home-banners`、首页与轮播组件 | 先在隔离环境验证本地上传、外链、点击动作、排序和显隐。访客只能读取启用的条目。空列表不恢复默认，单图不重复。部署前备份数据库与 `data/home-banners/`。 |
-| 后台图片模型测试 | `handler/settings.go`、`service/admin_image_test_request.go`、后台设置页 | 用仅支持生图的渠道验证单次和批量测试。确认前不发送生图请求；确认后走图片生成接口；成功可预览，失败有提示，停止后不再发起后续请求。 |
+| 后台图片模型测试 | `handler/settings.go`、`service/admin_image_test_request.go`、后台设置页 | 用仅支持生图的渠道验证单次和批量测试，覆盖采用 OpenAI 协议的 88API 预设和旧版 `88api` 标识。确认前不发送生图请求；确认后走图片生成接口；成功可预览，失败有提示，停止后不再发起后续请求。 |
 | 局部遮罩编辑的提示词优化 | `canvas-node-mask-edit-dialog.tsx`、`web/src/services/api/prompt-optimizer.ts` | 生图工作台和画布共用弹窗。检查仅优化选区修改要求、撤销不影响遮罩、优化期间禁用「AI 修改」、关闭或换图后旧结果不回填。 |
 | 视频编辑提示词的时间段保护 | `canvas-node-prompt-panel.tsx`、`web/src/services/api/prompt-optimizer.ts` | 在节点与放大编辑框中优化并撤销，检查时间标签与时间轴同步。模型删改、增添或调换时间段时保留原文。 |
 | 提示词一键优化与撤销 | `web/src/hooks/use-prompt-optimizer.tsx`、`web/src/app/(user)/prompt-optimizer/page.tsx`、提示词优化 API 及画布、图片、视频输入组件 | 独立工具及相关输入框可按类型优化和撤销原文。取消、失败或继续编辑时，迟到的结果不能覆盖当前输入。 |

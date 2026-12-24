@@ -8,6 +8,7 @@ test("built-in protocol options retain both settings panels' labels and order", 
         { label: "Gemini", value: "gemini" },
         { label: "Grok2API", value: "grok2api" },
         { label: "MiniMax & METASO", value: "minimax" },
+        { label: "UCloud", value: "ucloud" },
         { label: "APIMart", value: "apimart" },
         { label: "TokenDance", value: "tokendance" },
         { label: "RunningHub", value: "runninghub" },
@@ -25,6 +26,7 @@ test("built-in protocols retain all existing default URLs and API Key links", ()
         gemini: "https://generativelanguage.googleapis.com",
         grok2api: "",
         minimax: "https://metaso.cn/api/minimax",
+        ucloud: "https://cp.compshare.cn",
         apimart: "https://api.apimart.ai",
         runninghub: "https://www.runninghub.cn",
         comfyui: "",
@@ -36,8 +38,9 @@ test("built-in protocols retain all existing default URLs and API Key links", ()
     });
     assert.deepEqual(modelChannelApiKeyUrls, {
         minimax: "https://metaso.cn/minimax-h3/?s=tt",
+        ucloud: "https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git-tigerowo/infinite-canvas",
         apimart: "https://apimart.ai/register?aff=fWMrEv",
-        mimo: "https://platform.xiaomimimo.com/?ref=JFZQR2",
+        mimo: "https://mimo.mi.com/?ref=JFZQR2",
     });
 });
 
