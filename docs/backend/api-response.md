@@ -45,3 +45,9 @@ description: 业务接口统一响应结构与前端处理约定
 ## 用户配置、图片历史与素材
 
 `GET /api/v1/user-config` 及模型和存储配置保存后的响应只包含可用的 `modelConfig`、`storageProvider` 和 `syncCapabilities`。图片历史和素材分别通过 `GET /api/v1/user-data/image-history` 和 `GET /api/v1/user-data/assets` 读取，配置响应不再附带 `imageHistory` 或 `assetData`。画布列表通过 `GET /api/v1/canvas/projects` 独立加载。
+
+## 画布素材原图
+
+已登录用户通过 `GET /api/v1/user-data/asset-image` 读取当前账号的单张原图。请求头 `X-Canvas-Image-Key` 传入本地图片的存储键。成功时直接返回图片二进制，使用 `Cache-Control: private, no-store`。无匹配、存在歧义或校验失败返回 404。接口只读取内嵌文件，封面需与原图的字节数、格式和尺寸相符，不访问外部地址。
+
+历史项目的旧键仅在无直接匹配时使用服务器私有目录 `data/canvas-image-links/`。先用历史快照核验同一账号、旧键和素材 ID。文件名为账号 ID、空字节、旧键拼接后计算的 SHA-256 十六进制值加 `.json`。内容包含 `AssetID`、`StorageKey`（当前键）和 `SHA256`（当前原图字节摘要）。三项必须匹配。只随生产数据备份，禁止提交到代码仓库。

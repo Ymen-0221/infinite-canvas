@@ -138,6 +138,7 @@ func New() *gin.Engine {
 		handler.DeleteUserImageGenerationLog(c.Writer, c.Request, c.Param("id"))
 	})
 	v1.GET("/user-data/assets", gin.WrapF(handler.UserAssetData))
+	v1.GET("/user-data/asset-image", gin.WrapF(handler.UserAssetImage))
 	v1.POST("/user-data/assets", gin.WrapF(handler.SaveUserAssetData))
 	api.GET("/proxy-image", gin.WrapF(handler.ProxyImage))
 	api.GET("/prompts", middleware.OptionalAuth, gin.WrapF(handler.Prompts))

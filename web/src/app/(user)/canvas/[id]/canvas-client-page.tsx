@@ -15,7 +15,7 @@ import { isUCloudAudioConfig } from "@/services/api/ucloud";
 import { comfyOutputStorageKey, getWorkflowTask, submitWorkflowTask, workflowMediaSource, type WorkflowGenerationTask } from "@/services/api/workflow-generation";
 import type { WorkflowRef } from "@/lib/workflow-channel";
 import { channelProtocolForConfig, defaultConfig, resolveModelForCapability, type AiConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
-import { collectImageStorageKeys, deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ensureImagePreview, downloadGeneratedImage, resolveImageUrl, uploadImage, uploadRemoteImageToServer, type UploadedImage } from "@/services/image-storage";
+import { collectImageStorageKeys, deleteImagePreviews, deleteStoredImages, deleteUnusedImagePreviews, ensureImagePreview, downloadGeneratedImage, resolveImageUrl, restoreAssetImage, uploadImage, uploadRemoteImageToServer, type UploadedImage } from "@/services/image-storage";
 import { uploadAnonymousTemporaryFile } from "@/services/anonymous-storage";
 import { downloadRemoteMedia, readVideoMeta, resolveMediaUrl, uploadMediaFile, uploadRemoteMediaToServer, type UploadedFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
@@ -649,6 +649,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             return;
         }
 
+        const controller = new AbortController();
         const restore = async () => {
             const resetNodes = resetInterruptedGeneration(project.nodes);
             const previewKeys = new Set(
@@ -666,7 +667,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     return ensureImagePreview(`canvas-node:${projectId}:${node.id}`, content, storageKey, source, true);
                 }),
             );
-            const restoredNodes = await hydrateCanvasImages(resetNodes);
+            if (controller.signal.aborted) return;
+            const token = useUserStore.getState().token;
+            const restoredNodes = await hydrateCanvasImages(resetNodes, controller.signal, message);
+            if (controller.signal.aborted || token !== useUserStore.getState().token) return;
             for (const node of restoredNodes) {
                 const id = node.metadata?.clientTaskId;
                 if (!id) continue;
@@ -702,7 +706,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setProjectLoaded(true);
         };
         void restore();
-    }, [hydrated, openProject, projectId, router]);
+        return () => controller.abort();
+    }, [hydrated, openProject, projectId, router, message]);
 
     useEffect(() => {
         if (!projectLoaded) return;
@@ -4593,7 +4598,18 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     const insertAssistantImage = useCallback(
         async (image: CanvasAssistantImage, position?: Position, nodeId?: string) => {
-            const storedImage = { url: image.dataUrl || await resolveImageUrl(image.storageKey), storageKey: image.storageKey || "", width: 1, height: 1, bytes: 0, mimeType: "" };
+            const key = image.storageKey;
+            const token = useUserStore.getState().token;
+            let url = image.dataUrl || await resolveImageUrl(key);
+            if (image.source === "asset" && token && key?.startsWith("image:") && (!url || url.startsWith("blob:"))) {
+                url = await resolveImageUrl(key) || await restoreAssetImage(token, key, AbortSignal.timeout(45000)).catch(() => "");
+                if (token !== useUserStore.getState().token) return;
+                if (!url) {
+                    message.warning("未能读取素材原图，请重试或在原浏览器中打开。");
+                    return;
+                }
+            }
+            const storedImage = { url, storageKey: key || "", width: 1, height: 1, bytes: 0, mimeType: "" };
             const meta = storedImage.width === 1 && storedImage.height === 1 ? await readImageMeta(storedImage.url) : storedImage;
             const config = fitNodeSize(meta.width, meta.height);
             const center = position || getCanvasCenter();
@@ -4613,7 +4629,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setSelectedConnectionId(null);
             setDialogNodeId(id);
         },
-        [getCanvasCenter],
+        [getCanvasCenter, message],
     );
 
     const insertAssetAtRef = useRef(insertAssetAt);
@@ -5831,8 +5847,19 @@ async function resolveMetadataReferences(metadata: CanvasNodeMetadata) {
     return references.every(Boolean) ? (references as ReferenceImage[]) : null;
 }
 
-async function hydrateCanvasImages(nodes: CanvasNodeData[]) {
-    return Promise.all(
+async function hydrateCanvasImages(nodes: CanvasNodeData[], signal: AbortSignal, message: ReturnType<typeof App.useApp>["message"]) {
+    const token = useUserStore.getState().token;
+    const requests = new Map<string, Promise<string>>();
+    let failed = false;
+    const downloads = new AbortController();
+    const cancel = () => downloads.abort();
+    signal.addEventListener("abort", cancel, { once: true });
+    const deadline = window.setTimeout(cancel, 45000);
+    let hide: (() => void) | undefined;
+    const timer = window.setTimeout(() => {
+        if (requests.size && !signal.aborted) hide = message.loading("正在从我的素材恢复画布图片…", 0);
+    }, 600);
+    const result = await Promise.all(
         nodes.map(async (node) => {
             const content = node.metadata?.content;
             if (node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio) {
@@ -5844,11 +5871,31 @@ async function hydrateCanvasImages(nodes: CanvasNodeData[]) {
                 return { ...node, metadata: next };
             }
             if (!isCanvasImageNodeType(node.type) || (!content && !node.metadata?.storageKey)) return node;
-            if (node.metadata?.storageKey) return { ...node, metadata: { ...node.metadata, content: await resolveImageUrl(node.metadata.storageKey, content) } };
+            const key = node.metadata?.storageKey;
+            if (token && key?.startsWith("image:") && (!content || content.startsWith("blob:"))) {
+                let request = requests.get(key);
+                if (!request) {
+                    request = resolveImageUrl(key).catch(() => "").then(local =>
+                        local || restoreAssetImage(token, key, downloads.signal).catch(() => ""),
+                    );
+                    requests.set(key, request);
+                }
+                const url = await request;
+                if (!url) { failed = true; return node; }
+                return { ...node, metadata: { ...node.metadata, content: url } };
+            }
+            if (key) return { ...node, metadata: { ...node.metadata, content: await resolveImageUrl(key, content) } };
             if (!content || !content.startsWith("data:image/")) return node;
             return { ...node, metadata: { ...node.metadata, ...imageMetadata(await uploadImage(content, { localOnly: true })) } };
         }),
-    );
+    ).finally(() => {
+        window.clearTimeout(timer);
+        window.clearTimeout(deadline);
+        signal.removeEventListener("abort", cancel);
+        hide?.();
+    });
+    if (failed && !signal.aborted) message.warning("部分图片未能恢复。可重新打开画布重试，或在原浏览器中导出备份。");
+    return result;
 }
 
 function syncAssistantReferences(sessions: CanvasAssistantSession[], nodes: CanvasNodeData[], restoreInterrupted = false, previousNode?: CanvasNodeData) {

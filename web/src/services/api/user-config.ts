@@ -70,6 +70,15 @@ export async function syncUserImageHistory<T>(token: string, data: T) {
     return apiPost<T>("/api/v1/user-data/image-history", { data }, token);
 }
 
+export async function fetchAssetImage(token: string, key: string, signal: AbortSignal) {
+    const response = await fetch("/api/v1/user-data/asset-image", {
+        headers: { Authorization: "Bearer " + token, "X-Canvas-Image-Key": key },
+        redirect: "error", signal, cache: "no-store",
+    });
+    if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) return null;
+    return response.blob();
+}
+
 export async function fetchUserAssetData<T>(token: string) {
     return apiGet<T>("/api/v1/user-data/assets", undefined, token);
 }

@@ -70,11 +70,11 @@ const previewDeletes = new Map<string, Promise<void>>();
 const previewEpochs = new Map<string, number>();
 const previewListeners = new Set<() => void>();
 const serverUrls = new Map<string, string>();
-const previewQueue: Array<() => void> = [];
+const imageReadQueue: Array<() => void> = [];
 const IMAGE_PREVIEW_VERSION = 1;
-const IMAGE_PREVIEW_CONCURRENCY = 2;
+const IMAGE_READ_CONCURRENCY = 2;
 let previewRevision = 0;
-let previewActive = 0;
+let imageReadsActive = 0;
 export const USER_STORAGE_PROVIDER_KEY = "infinite-canvas:user_storage_provider";
 export const USER_WEBDAV_STORAGE_PROVIDER_KEY = "infinite-canvas:user_webdav_storage_provider";
 let storageConfigPromise: Promise<StorageConfig> | null = null;
@@ -175,7 +175,7 @@ async function loadImagePreview(key: string, source: string, epoch: number, url?
     if (stored) await previewStore.removeItem(key).catch(() => undefined);
     if (cachedOnly) return undefined;
 
-    return queueImagePreview(async () => {
+    return queueImageRead(async () => {
         if (!isCurrent()) return undefined;
 
         const resolvedUrl = url || (storageKey ? await resolveImageUrl(storageKey, "") : "");
@@ -197,19 +197,19 @@ async function loadImagePreview(key: string, source: string, epoch: number, url?
     });
 }
 
-function queueImagePreview<T>(task: () => Promise<T>) {
+function queueImageRead<T>(task: () => Promise<T>) {
     return new Promise<T>((resolve, reject) => {
         const run = () => {
-            previewActive += 1;
+            imageReadsActive += 1;
             void task()
                 .then(resolve, reject)
                 .finally(() => {
-                    previewActive -= 1;
-                    previewQueue.shift()?.();
+                    imageReadsActive -= 1;
+                    imageReadQueue.shift()?.();
                 });
         };
-        if (previewActive < IMAGE_PREVIEW_CONCURRENCY) run();
-        else previewQueue.push(run);
+        if (imageReadsActive < IMAGE_READ_CONCURRENCY) run();
+        else imageReadQueue.push(run);
     });
 }
 
@@ -487,7 +487,34 @@ export async function resolveImageUrl(storageKey?: string, fallback = "") {
     return await resolveLocalImageUrl(storageKey) || fallback;
 }
 
+// Recovered copies are private to the account and never replace an imported local file.
+function restoredPrefix() {
+    const owner = useUserStore.getState().user?.id;
+    return owner ? "restored:" + encodeURIComponent(owner) + ":" : "";
+}
+
+export async function restoreAssetImage(token: string, key: string, signal: AbortSignal) {
+    const prefix = restoredPrefix();
+    const current = () => !signal.aborted && token === useUserStore.getState().token && prefix === restoredPrefix();
+    if (!prefix || !current() || !key.startsWith("image:")) return "";
+    return queueImageRead(async () => {
+        if (!current()) return "";
+        const { fetchAssetImage } = await import("@/services/api/user-config");
+        const blob = await fetchAssetImage(token, key, signal);
+        if (!blob?.size || !current()) return "";
+        const url = await setImageBlob(prefix + key, blob).catch(() => URL.createObjectURL(blob));
+        return current() ? url : "";
+    });
+}
+
 async function resolveLocalImageUrl(storageKey: string) {
+    const prefix = restoredPrefix();
+    const local = await localObjectUrl(storageKey);
+    if (local || !prefix || !storageKey.startsWith("image:")) return local;
+    return localObjectUrl(prefix + storageKey);
+}
+
+async function localObjectUrl(storageKey: string) {
     const cached = objectUrls.get(storageKey);
     if (cached) return cached;
     const blob = await store.getItem<Blob>(storageKey);
@@ -567,7 +594,10 @@ function imageExtension(mimeType: string, generated = false) {
 }
 
 export async function getImageBlob(storageKey: string) {
-    return store.getItem<Blob>(storageKey);
+    const prefix = restoredPrefix();
+    const local = await store.getItem<Blob>(storageKey);
+    if (local || !prefix || !storageKey.startsWith("image:")) return local;
+    return store.getItem<Blob>(prefix + storageKey);
 }
 
 export async function setImageBlob(storageKey: string, blob: Blob) {
@@ -641,7 +671,11 @@ export async function cleanupUnusedImages(usedData: unknown, storageKeys: Readon
     for (const [url, key] of urls) if (usedKeys.has(url)) usedKeys.add(key);
     collectImageStorageKeys(usedData, usedKeys, urls, undefined, true, new Set<object>());
     const unused = [...storageKeys.values()].filter(key => key.startsWith("server:") && !usedKeys.has(key));
-    for (const key of await store.keys()) if (!usedKeys.has(key)) unused.push(key);
+    const prefix = restoredPrefix();
+    for (const key of await store.keys()) {
+        if (key.startsWith("restored:") && (!prefix || !key.startsWith(prefix) || usedKeys.has(key.slice(prefix.length)))) continue;
+        if (!usedKeys.has(key)) unused.push(key);
+    }
     if (!unused.length) return;
     const failed = new Set<string>();
     await deleteStoredImages(unused, ownerToken, failed);

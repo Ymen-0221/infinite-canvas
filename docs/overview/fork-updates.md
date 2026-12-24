@@ -32,6 +32,7 @@ description: 同步上游版本时识别并保留所有尚未被上游包含的�
 | 定制改动 | 主要位置 | 回归检查 |
 | --- | --- | --- |
 | 画布列表加载和素材按需同步 | `service/user_data.go`、`repository/user_config.go`、`user-config.ts`、用户布局、画布与素材状态管理 | 配置读取合并并发请求，避免携带素材和生图历史。检查慢网下当前账号画布先显示，云端刷新失败可重试，新增、重命名、删除和切换账号不受迟到响应影响。素材在使用时读取，待保存的更改仍会同步。检查访客本地保存、旧缓存归属和跨账号媒体引用。 |
+| 画布本地原图恢复 | `service/asset_image.go`、`user-data/asset-image`、`image-storage.ts`、画布编辑器 | 缺少本地文件时只读取当前账号对应的原图，检查节点、左侧缩略图、再次打开、素材拖入、导出及账号隔离。随数据备份受限目录 `data/canvas-image-links/`，旧键仅按已核验的素材关联恢复。 |
 | KIE 渠道兼容 | `handler/kie_*.go`、模型协议注册、`service/settings.go`、`web/src/lib/model-channel.ts`、前端协议适配器及画布、视频工作台 | 上游 `42866f18` 移除了该协议，定制版保留已保存渠道的模型发现、请求转换、任务轮询和 Kling 专用设置。检查 KIE 与其他渠道同名模型的选择、分层图片和视频任务，并回归上游 APIMart Kling 4.5 时长与首尾帧设置。 |
 | 生图历史加载与原图存储 | `service/image_history_assets.go`、`repository/generation_log.go`、`generation-logs` 接口、`image` 工作台和工作流缓存 | 备份含原图表的整个数据库。用副本检验原图字节一致、历史列表无重复内嵌结果、账号隔离、删除、缩略图、按需原图、预览及重绘。模拟慢网、失败重试与任务恢复。确保存储引用和原图写入使用同一事务，删除时保留其他记录或工作台仍在使用的云文件。回退到不支持原图表的版本前，先将图片引用还原为内嵌数据。 |
 | 顶部广告管理 | `model/setting.go`、`service/announcements.go`、`admin/announcements`、顶部广告组件 | 隔离环境检查原有四条广告、文字和链接编辑、单条显隐、总开关、排序、恢复默认与空列表。关闭后访客接口为空，重新开启保留配置及访客关闭记忆。 |

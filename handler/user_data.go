@@ -102,3 +102,16 @@ func SaveUserAssetData(w http.ResponseWriter, r *http.Request) {
 	}
 	OK(w, json.RawMessage(data))
 }
+
+func UserAssetImage(w http.ResponseWriter, r *http.Request) {
+	data, mime, err := service.CurrentAssetImage(r.Context(), r.Header.Get("X-Canvas-Image-Key"))
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Vary", "Authorization, X-Canvas-Image-Key")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
+}
