@@ -51,3 +51,7 @@ description: 业务接口统一响应结构与前端处理约定
 已登录用户通过 `GET /api/v1/user-data/asset-image` 读取当前账号的单张原图。请求头 `X-Canvas-Image-Key` 传入本地图片的存储键。成功时直接返回图片二进制，使用 `Cache-Control: private, no-store`。无匹配、存在歧义或校验失败返回 404。接口只读取内嵌文件，封面需与原图的字节数、格式和尺寸相符，不访问外部地址。
 
 历史项目的旧键仅在无直接匹配时使用服务器私有目录 `data/canvas-image-links/`。先用历史快照核验同一账号、旧键和素材 ID。文件名为账号 ID、空字节、旧键拼接后计算的 SHA-256 十六进制值加 `.json`。内容包含 `AssetID`、`StorageKey`（当前键）和 `SHA256`（当前原图字节摘要）。三项必须匹配。只随生产数据备份，禁止提交到代码仓库。
+
+## 生成历史同步
+
+登录后可在 `GET /api/v1/generation-logs/images` 或 `GET /api/v1/generation-logs/videos` 增加 `deleted=1` 查询当前账号尚在保留期内的已删除记录和任务标识，供本机缓存合并时过滤。生图历史保存时，生成结果的内嵌原图先转为私有文件引用，再校验媒体字段、清理任务摘要。历史列表和保存响应不重复返回原图数据。

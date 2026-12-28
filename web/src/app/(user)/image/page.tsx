@@ -54,8 +54,8 @@ import { formatBytes, formatDuration, getDataUrlByteSize, imageMime, readImageMe
 import { ImageRequestError, batchCanvasImageTaskStatus, createCanvasImageTask, deleteCanvasImageTask, listCanvasImageTasks, requestEdit, requestGeneration, type CanvasImageTask } from "@/services/api/image";
 import { comfyOutputStorageKey, getWorkflowTask, isRetryableWorkflowError, submitWorkflowTask } from "@/services/api/workflow-generation";
 import { parseWorkflowRef, type WorkflowRef } from "@/lib/workflow-channel";
-import { deleteImageGenerationLogs, fetchImageGenerationLogs, isHistoryImage, saveImageGenerationLogs } from "@/services/api/generation-logs";
-import { deleteImagePreviews, deleteStoredImages, ensureImagePreview, getImagePreviewRevision, imageToDataUrl, previewUrlFor, readRemoteImageFile, resolveImageUrl, subscribeImagePreviews, uploadImage, uploadRemoteImageToServer } from "@/services/image-storage";
+import { reconcileGenerationLogs, deleteImageGenerationLogs, fetchImageGenerationLogs, isHistoryImage, saveImageGenerationLogs } from "@/services/api/generation-logs";
+import { deleteImagePreviews, deleteStoredImages, ensureImagePreview, getImageBlob, getImagePreviewRevision, maybeUploadImageToServer, imageToDataUrl, previewUrlFor, readRemoteImageFile, resolveImageUrl, subscribeImagePreviews, uploadImage, uploadRemoteImageToServer } from "@/services/image-storage";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useStudioInputs } from "@/hooks/use-studio-inputs";
 import { useUserStore } from "@/stores/use-user-store";
@@ -96,6 +96,7 @@ type GenerationResult = {
 };
 
 type GenerationLog = {
+    localOwner?: string;
     id: string;
     createdAt: number;
     title: string;
@@ -284,7 +285,11 @@ function ImageWorkbench({ userId }: { userId: string }) {
             if (!active()) return;
             let current = local;
             if (response && unchanged()) {
-                const merged = mergeGenerationLogs(response, local);
+                const merged = await reconcileGenerationLogs(token, "images", response, local, mergeGenerationLogs, serializeLog);
+                if (!unchanged()) {
+                    if (active()) setHistoryState("ready");
+                    return;
+                }
                 const categoryIds = new Set(merged.flatMap((log) => log.categoryIds));
                 const legacy = categoryIds.size && !storedCategories.length
                     ? (await readStoredCategories(imageHistoryStore(""))).filter((item) => categoryIds.has(item.id))
@@ -315,7 +320,7 @@ function ImageWorkbench({ userId }: { userId: string }) {
 
     useEffect(() => {
         const context = pollContextRef.current;
-        if (!pendingLogCount || !context || historyState === "loading") return;
+        if (!pendingLogCount || !context?.token || historyState === "loading") return;
         pollPendingLogsOnce(logsRef.current, context);
         const timer = window.setInterval(() => pollPendingLogsOnce(logsRef.current, context), IMAGE_TASK_POLL_INTERVAL_MS);
         return () => window.clearInterval(timer);
@@ -695,7 +700,7 @@ function ImageWorkbench({ userId }: { userId: string }) {
     };
 
     const saveResultToAssets = async (image: GeneratedImage, index: number) => {
-        const stored = image.storageKey
+        let stored = image.storageKey
             ? {
                   url: await resolveImageUrl(image.storageKey, image.dataUrl),
                   storageKey: image.storageKey,
@@ -705,6 +710,10 @@ function ImageWorkbench({ userId }: { userId: string }) {
                   mimeType: image.mimeType || imageMime(image.dataUrl),
               }
             : await uploadImage(await imageToDataUrl(image));
+        if (image.storageKey?.startsWith("image:inline:")) {
+            const blob = await getImageBlob(image.storageKey);
+            if (blob) stored = await maybeUploadImageToServer(blob) ?? stored;
+        }
         addAsset({
             kind: "image",
             title: `生成结果 ${index + 1}`,
@@ -856,34 +865,24 @@ function ImageWorkbench({ userId }: { userId: string }) {
         });
     };
 
-    const persistLoggedOutLogImages = async (log: GenerationLog): Promise<GenerationLog> => {
-        const images = log.images || [];
-        if (!images.some((image) => !image.storageKey && image.dataUrl?.startsWith("data:image/"))) return log;
-        const persistedImages = await Promise.all(
-            images.map(async (image) => {
-                if (image.storageKey || !image.dataUrl?.startsWith("data:image/")) return image;
-                try {
-                    const stored = await uploadImage(image.dataUrl, { localOnly: true });
-                    return { ...image, dataUrl: stored.url, storageKey: stored.storageKey, width: stored.width || image.width, height: stored.height || image.height, bytes: stored.bytes || image.bytes, mimeType: stored.mimeType || image.mimeType };
-                } catch {
-                    return image;
-                }
-            }),
-        );
-        return { ...log, images: persistedImages };
+    const persistLogImages = async (log: GenerationLog): Promise<GenerationLog> => {
+        if (!hasInlineImageData(log)) return log;
+        const images = await Promise.all(log.images.map(async image => {
+            if (image.storageKey || !/^data:/i.test(image.dataUrl)) return image;
+            const stored = await uploadImage(image.dataUrl, { localOnly: true, inlineResult: true }).catch(() => null);
+            if (!stored) return image;
+            return { ...image, dataUrl: stored.url, storageKey: stored.storageKey, width: stored.width || image.width, height: stored.height || image.height, bytes: stored.bytes || image.bytes, mimeType: stored.mimeType || image.mimeType };
+        }));
+        return { ...log, images };
     };
 
     const saveLog = async (log: GenerationLog, active: () => boolean = () => true) => {
         if (!active()) return;
-        const persistedLog = token ? log : await persistLoggedOutLogImages(log);
+        const persistedLog = await persistLogImages(log);
         if (!active()) return;
         const prevChain = saveLogChainRef.current;
         const nextChain = (async () => {
-            try {
-                await prevChain;
-            } catch {
-                // Ignore previous errors so the chain doesn't break permanently
-            }
+            await prevChain.catch(() => undefined);
             if (!active()) return;
             revision.current++;
             const storedLogs = await readStoredLogs(logStore);
@@ -898,7 +897,8 @@ function ImageWorkbench({ userId }: { userId: string }) {
             await logStore.setItem(log.id, serializeLog(persistedLog));
             if (!active()) return;
             const version = revision.current;
-            const saved = await persistImageHistory([persistedLog], categories);
+            if (hasInlineImageData(persistedLog)) return void message.error("图片未转存，请先下载原图");
+            const saved = await persistImageHistory([persistedLog], categories, true);
             if (!active() || version !== revision.current || !saved?.[0]) return;
             const compact = normalizeLog(saved[0]);
             if (compact.id === log.id && compact.images.some((item) => isHistoryImage(item.dataUrl))) {
@@ -912,14 +912,30 @@ function ImageWorkbench({ userId }: { userId: string }) {
 
     const refreshLogs = async () => {
         const nextLogs = await readStoredLogs(logStore);
-        setLogs(nextLogs);
+        if (token === useUserStore.getState().token) setLogs(nextLogs);
         return nextLogs;
     };
     const refreshCategories = async () => setCategories(await readStoredCategories(logStore));
 
-    const persistImageHistory = async (nextLogs: GenerationLog[], _nextCategories: GenerationCategory[]) => {
-        if (!token || !accountHistorySyncEnabledRef.current) return;
-        return saveImageGenerationLogs(token, nextLogs.map(serializeLog)).catch(() => undefined);
+    const persistImageHistory = async (nextLogs: GenerationLog[], _nextCategories: GenerationCategory[], saveOriginal = false) => {
+        if (!token || token !== useUserStore.getState().token || !accountHistorySyncEnabledRef.current) return;
+        const logs = nextLogs.map(serializeLog);
+        // Only a newly generated local result needs a private server copy. Never upload references or cached lists.
+        const originals: string[] = [];
+        if (saveOriginal) {
+            for (const image of nextLogs[0].images) {
+                const key = image.storageKey;
+                const inline = key?.startsWith("image:inline:") && image.dataUrl?.startsWith("blob:");
+                const url = inline ? await imageToDataUrl(image).catch(() => "") : "";
+                if (inline && !url) {
+                    message.warning("原图已保留在本机，暂时无法同步到账号。");
+                    return;
+                }
+                originals.push(url);
+            }
+        }
+        if (token !== useUserStore.getState().token) return;
+        return saveImageGenerationLogs(token, logs, originals).catch(() => undefined);
     };
 
     const syncBackendImageTasks = async (baseLogs: GenerationLog[], active: () => boolean) => {
@@ -2771,7 +2787,7 @@ function errorDetail(error: unknown) {
 async function readStoredLogs(store: ImageHistoryStore) {
     if (typeof window === "undefined") return [];
     const entries = await store.values<GenerationLog>().catch(() => []);
-    const logs = entries.map(normalizeLog);
+    const logs = entries.filter(log => !log.localOwner || log.localOwner === store.userId).map(normalizeLog);
     // Legacy unscoped entries can also be copies of previously signed-in accounts.
     return dedupeGenerationLogs(store.userId ? logs : logs.filter((log) =>
         log.config.channelMode !== "remote" && !log.task?.source && !log.task?.source_id));
@@ -2827,7 +2843,7 @@ function withWorkflowLogCategories(logs: GenerationLog[], categories: Generation
 }
 
 function hasInlineImageData(log: Partial<GenerationLog>) {
-    return [...(log.images || []), ...(log.references || [])].some((item) => item.dataUrl?.startsWith("data:image/"));
+    return log.images?.some((image) => !image.storageKey && /^data:/i.test(image.dataUrl)) ?? false;
 }
 
 function isClientImageTaskId(value?: string) {
@@ -2840,12 +2856,9 @@ function isLocalOnlyImageLog(log: GenerationLog) {
     return log.status !== "成功" || log.images.length > 0;
 }
 
-function shouldSyncImageLog(log: GenerationLog) {
-    return !isLocalOnlyImageLog(log);
-}
-
 function shouldPreserveLocalImageLogDuringRemoteMerge(log: GenerationLog, remoteKeys: Set<string>) {
-    if (!isLocalOnlyImageLog(log) && !(log.status === "生成中" && !log.images.length && !log.task)) return false;
+    if (!isLocalOnlyImageLog(log) && !(log.status === "生成中" && !log.images.length) && !hasInlineImageData(log) &&
+        !(log.status === "成功" && log.images.some(i => i.storageKey?.startsWith("image:") || (i.storageKey && i.dataUrl?.startsWith("blob:"))))) return false;
     const keys = imageLogIdentityKeys(log);
     return !keys.length || !keys.some((key) => remoteKeys.has(key));
 }
@@ -2914,6 +2927,7 @@ function normalizeLog(log: Partial<GenerationLog>): GenerationLog {
     const config = normalizeLogConfig(log);
     return {
         id: log.id || nanoid(),
+        localOwner: log.localOwner,
         createdAt: log.createdAt || Date.now(),
         title: log.title || log.model || "未命名",
         prompt: log.prompt || log.title || "",
@@ -2945,18 +2959,16 @@ function normalizeLog(log: Partial<GenerationLog>): GenerationLog {
 
 function serializeLog(log: GenerationLog): GenerationLog {
     return {
-        ...log,
+        ...log, localOwner: log.localOwner ?? useUserStore.getState().user?.id ?? "",
         task: log.task?.url?.startsWith("data:image/") && log.task.url === log.task.image_url ? { ...log.task, url: undefined } : log.task,
         references: log.references.map((item) => ({ ...item, dataUrl: persistableImageUrl(item.dataUrl, item.storageKey) })),
-        images: log.images.map((image) => ({ ...image, dataUrl: persistableImageUrl(image.dataUrl, image.storageKey) })),
+        images: log.images.map((image) => ({ ...image, dataUrl: image.storageKey ? "" : image.dataUrl })),
         thumbnails: log.images.map((image) => persistableImageUrl(image.dataUrl, image.storageKey)),
     };
 }
 
 function persistableImageUrl(dataUrl?: string, storageKey?: string) {
-    if (storageKey) return "";
-    if (!dataUrl?.startsWith("data:image/")) return dataUrl || "";
-    return "";
+    return storageKey || /^data:/i.test(dataUrl || "") ? "" : dataUrl || "";
 }
 
 function normalizeLogConfig(log: Partial<GenerationLog>): GenerationLogConfig {

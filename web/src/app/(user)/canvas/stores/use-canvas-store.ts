@@ -6,6 +6,7 @@ import localforage from "localforage";
 import { localForageStorage } from "@/lib/localforage-storage";
 import { pendingAssetKeys, useAssetStore } from "@/stores/use-asset-store";
 import { collectImageStorageKeys, deleteImagePreviews } from "@/services/image-storage";
+import { mediaLogCopy } from "@/services/api/generation-logs";
 import { deleteCanvasProjects, listCanvasProjects, saveCanvasProject, syncCanvasProjects, watchCanvasHistory } from "@/services/api/canvas-tasks";
 import { useCanvasUiStore } from "./use-canvas-ui-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -128,6 +129,11 @@ function scheduleSave(pending: ProjectSave, delay: number) {
     }, delay);
 }
 
+function accountProject(project: CanvasProject) {
+    return { ...project, nodes: project.nodes.map(n => n.metadata?.videoTaskTranslation
+        ? { ...n, metadata: { ...n.metadata, videoTaskTranslation: mediaLogCopy(n.metadata.videoTaskTranslation) } } : n) };
+}
+
 async function flushProjectSave(id: string) {
     const pending = pendingProjectSaves.get(id);
     if (!pending || pending.timer || savingProjects.has(id) || !accountCanvasSyncEnabled || useUserStore.getState().token !== pending.token) return;
@@ -144,7 +150,7 @@ async function flushProjectSave(id: string) {
         const held = live ? candidates.filter(key => !live.has(key)) : [];
         if (editor && held.length) editor.sent = true;
         const session = !moving && editor?.sent ? editor.session : undefined;
-        const reply = await saveCanvasProject(token, project, moving ? undefined : {
+        const reply = await saveCanvasProject(token, accountProject(project), moving ? undefined : {
             session, held, removed: editor?.removed, keep: await localReferences([id], token, !!session || !!editor?.closed),
         });
         if (!editor || editor.closed || editor.token !== token || useUserStore.getState().token !== token) return;
@@ -313,7 +319,18 @@ async function refreshProjects(current: Session, initial: CanvasProject[], reque
         current.renamed.clear();
         useCanvasStore.setState({ projects });
     }
+    // Only the local copy has the full translation for a running video job.
+    const localById = new Map(local.map(p => [p.id, p]));
     const apply = (projects: CanvasProject[], refreshing: boolean) => {
+        for (const project of projects) {
+            const saved = localById.get(project.id);
+            if (!saved || saved === project) continue;
+            for (const { id, metadata: m } of project.nodes) {
+                if (m?.status !== "loading" || !m.videoTaskId || !m.videoTaskTranslation) continue;
+                const old = saved.nodes.find(n => n.id === id)?.metadata;
+                if (old?.videoTaskId === m.videoTaskId && old.videoTaskTranslation) m.videoTaskTranslation = old.videoTaskTranslation;
+            }
+        }
         const edits = useCanvasStore.getState().projects.filter(p => current.changed.has(p.id));
         const untouched = projects.filter(p => !current.changed.has(p.id));
         useCanvasStore.setState({ projects: mergeCanvasProjects(untouched, edits), hydrated: true, refreshing, loadFailed: false });
@@ -337,11 +354,11 @@ async function refreshProjects(current: Session, initial: CanvasProject[], reque
         return;
     }
     try {
-        const synced = await syncCanvasProjects(token, toSync);
+        const synced = await syncCanvasProjects(token, toSync.map(accountProject));
         if (session === current) apply(mergeCanvasProjects(synced, local.filter(p => byId.has(p.id))), false);
     } catch (error) {
         if (session !== current) return;
-        if (error instanceof Error && (error.message === "引用的云端文件已删除或正在删除" || error.message === "云端文件删除处理中")) {
+        if (error instanceof Error && (error.message.startsWith("媒体未转存") || error.message === "引用的云端文件已删除或正在删除" || error.message === "云端文件删除处理中")) {
             for (const p of toSync) if (!current.changed.has(p.id)) queueProjectSave(p);
         }
         useCanvasStore.setState({ refreshing: false, loadFailed: true });

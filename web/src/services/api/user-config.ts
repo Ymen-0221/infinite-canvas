@@ -1,4 +1,5 @@
 import { apiDelete, apiGet, apiPost } from "@/services/api/request";
+import { mediaLogCopy } from "./generation-logs";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { WorkflowChannelData } from "@/lib/workflow-channel";
 import type { ChannelTranslation } from "@/lib/channel-parameter-translation";
@@ -40,6 +41,7 @@ export function fetchUserConfig(token: string) {
 
 export async function syncUserModelConfig(token: string, config: AiConfig, workflowChannels?: WorkflowChannelData[], channelTranslations?: ChannelTranslation[]) {
     configReads.delete(token);
+    if (config.videoElementList?.length) config = { ...config, videoElementList: mediaLogCopy(config.videoElementList) };
     return apiPost<UserConfigPayload>("/api/v1/user-config/model", { config: { ...config, ...(workflowChannels === undefined ? {} : { workflowChannels }), ...(channelTranslations === undefined ? {} : { channelTranslations }) } }, token);
 }
 
